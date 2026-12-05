@@ -234,6 +234,12 @@
         <div class="table-wrap" id="hsTable"></div>
         <p class="hint ac-note">Graaddagen: per dag 18 graden min de gemiddelde buitentemperatuur. COP: hoeveel warmte de warmtepomp per kWh stroom maakt (hoger is beter). Aanvoer is de gemeten watertemperatuur, Streef wat de stooklijn (en Smart correction) vraagt. Ketel bij: hoe lang de cv-ketel meehielp. Gas telt zonder het deel voor douchen en koken.<span id="hsTempSrc"></span></p>
         <div class="card hs-form">
+          <h3>Vuurtje gestookt?</h3>
+          <p class="hint">Tik de dagen aan waarop de kachel of open haard brandde. De warmtepomp hoeft dan minder te doen, dus die dagen tellen niet mee bij stroom en gas per graaddag.</p>
+          <div class="fire-days" id="fireDays" role="group" aria-label="Dagen met een vuurtje"></div>
+          <p class="hs-msg" id="fireMsg" role="status"></p>
+        </div>
+        <div class="card hs-form">
           <h3>Gas invullen</h3>
           <p class="hint">Neem het gasverbruik over uit de app van je energieleverancier, of reken het uit met twee meterstanden.</p>
           <form id="gasForm" class="hs-row">

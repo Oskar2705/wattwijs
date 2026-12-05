@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS dw_hour (
 );
 CREATE INDEX IF NOT EXISTS dw_hour_day ON dw_hour(day);
 
+CREATE TABLE IF NOT EXISTS fire_day (
+    day TEXT PRIMARY KEY,           -- lokale datum waarop de kachel of open haard brandde
+    created REAL
+);
+
 CREATE TABLE IF NOT EXISTS gas_period (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     start TEXT NOT NULL,            -- eerste dag (lokaal, JJJJ-MM-DD)
@@ -336,6 +341,18 @@ class DB:
 
     def delete_gas(self, gid: int) -> None:
         self.x("DELETE FROM gas_period WHERE id=?", (gid,))
+
+    def fire_days(self, start: str, end: str) -> list[str]:
+        """Dagen met een vuurtje (kachel, open haard): dan hoeft de warmtepomp minder te doen."""
+        return [r["day"] for r in self.q("SELECT day FROM fire_day WHERE day BETWEEN ? AND ? ORDER BY day", (start, end))]
+
+    def set_fire_day(self, day: str, on: bool) -> None:
+        import time as _time
+
+        if on:
+            self.x("INSERT OR IGNORE INTO fire_day(day, created) VALUES(?,?)", (day, _time.time()))
+        else:
+            self.x("DELETE FROM fire_day WHERE day=?", (day,))
 
     def save_weather_days(self, rows: list[tuple[str, float]], source: str) -> None:
         with self.lock:

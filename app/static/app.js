@@ -602,7 +602,7 @@ function drawPrices() {
 }
 
 /* ================= geschiedenis ================= */
-const hist = { mode: "hour", key: localDate(), data: null, curve: null, table: false, view: "bars" };
+const hist = { mode: "hour", key: localDate(), data: null, curve: null, fire: new Set(), table: false, view: "bars" };
 try { if (localStorage.getItem("histView") === "lines") hist.view = "lines"; } catch { /* privémodus */ }
 
 function shiftKey(mode, key, dir) {
@@ -622,26 +622,29 @@ function keyLabel(mode, key) {
 
 async function loadHistory() {
   const [mode, key] = [hist.mode, hist.key];
-  const [data, curve] = await Promise.all([
+  const range = mode === "hour" ? [key, key] : mode === "day" ? [`${key}-01`, `${key}-31`] : null;
+  const [data, curve, fire] = await Promise.all([
     getJSON(`/api/history?mode=${mode}&key=${key}`),
     mode === "hour" ? getJSON(`/api/curve?day=${key}`).catch(() => null) : null,
+    range ? getJSON(`/api/fire?start=${range[0]}&end=${range[1]}`).catch(() => ({ days: [] })) : { days: [] },
   ]);
   if (mode !== hist.mode || key !== hist.key) return; // intussen verder geklikt
   hist.data = data;
   hist.curve = curve;
+  hist.fire = new Set(fire.days);
   drawHistory();
 }
 
 function bucketLabel(mode, b, long = false) {
   if (mode === "hour") return long ? `${b}:00 – ${b + 1}:00` : `${b}`;
-  if (mode === "day") return long ? dayName(b, { weekday: "short", day: "numeric", month: "long" }) : String(Number(b.slice(8)));
+  if (mode === "day") return long ? dayName(b, { weekday: "short", day: "numeric", month: "long" }) + (hist.fire.has(b) ? " 🔥 vuurtje" : "") : String(Number(b.slice(8)));
   return new Date(b + "-15T12:00:00").toLocaleDateString("nl-NL", { month: long ? "long" : "short" });
 }
 
 function drawHistory() {
   const d = hist.data;
   if (!d) return;
-  $("#histLabel").textContent = keyLabel(hist.mode, hist.key);
+  $("#histLabel").textContent = keyLabel(hist.mode, hist.key) + (hist.mode === "hour" && hist.fire.has(hist.key) ? " 🔥" : "");
   const today = defaultKey(hist.mode);
   $("#histNext").disabled = hist.key >= today;
   const fd = d.first_day || localDate();
@@ -1519,6 +1522,7 @@ function renderHeatStats() {
   const cols = [
     ["Buiten", (w) => (w.outdoor_temp == null ? "–" : `${n1(w.outdoor_temp)}°`)],
     ["Stroom per graaddag", (w) => (w.hp_kwh_per_dd == null ? "–" : `${n2(w.hp_kwh_per_dd)} kWh`)],
+    ...(d.weeks.some((w) => w.fire_days) ? [["Vuurtje", (w) => (w.fire_days ? `🔥 ${w.fire_days} ${w.fire_days === 1 ? "dag" : "dagen"}` : "–")]] : []),
     ["Gas per graaddag", (w) => (w.gas_m3_per_dd == null ? "–" : `${nl2.format(w.gas_m3_per_dd)} m³`)],
     ["Warmtepomp", (w) => (w.hp_kwh == null ? "–" : `${n1(w.hp_kwh)} kWh`)],
     ["Gas", (w) => (w.gas_heating_m3 == null ? "–" : `${n1(w.gas_heating_m3)} m³` + (w.gas_days < w.days ? "*" : ""))],
@@ -1539,7 +1543,8 @@ function renderHeatStats() {
           ? `<input type="text" maxlength="200" value="${esc(w.note)}" placeholder="bijv. stooklijn 55/35, eco aan">`
           : `<button type="button">${w.note ? esc(w.note) : "+ notitie"}</button>`}</td></tr>`).join("") +
       `</tbody></table>` +
-      (d.weeks.some((w) => w.gas_days && w.gas_days < w.days) ? `<p class="hint">* Gas niet voor alle dagen van die week ingevuld.</p>` : "");
+      (d.weeks.some((w) => w.gas_days && w.gas_days < w.days) ? `<p class="hint">* Gas niet voor alle dagen van die week ingevuld.</p>` : "") +
+      (d.weeks.some((w) => w.fire_days) ? `<p class="hint">🔥 Dagen met een vuurtje tellen wel mee in het totaal, maar niet bij stroom en gas per graaddag.</p>` : "");
     const inp = $("#hsTable td.note input");
     if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   }
@@ -1548,11 +1553,24 @@ function renderHeatStats() {
     : " De buitentemperatuur komt van de sensor van de warmtepomp.")
     + (d.weeks.some((w) => w.pump_source === "dewarmte" || w.pump_source === "gemengd")
       ? " Stroom en warmte van de warmtepomp komen uit zijn eigen meting (DeWarmte)." : "");
+  renderFireDays(d.fire_days || []);
   // gaslijst en basis
   $("#gasList").innerHTML = d.gas.slice(0, 8).map((g) =>
     `<li>${shortDay(g.start)} t/m ${shortDay(g.end)}: <strong>${n2(g.m3)} m³</strong><button type="button" data-id="${g.id}" aria-label="Verwijder">verwijder</button></li>`).join("");
   const base = $("#gasBaseForm input");
   if (document.activeElement !== base) base.value = d.gas_base_m3_day ? nl2.format(d.gas_base_m3_day) : "";
+}
+
+function renderFireDays(days) {
+  const on = new Set(days);
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const t = new Date(); t.setDate(t.getDate() - i);
+    const iso = localDate(t);
+    const label = i === 0 ? "vandaag" : i === 1 ? "gisteren" : dayName(iso, { weekday: "short", day: "numeric" });
+    out.push(`<button type="button" data-day="${iso}" aria-pressed="${on.has(iso)}">${on.has(iso) ? "🔥 " : ""}${label}</button>`);
+  }
+  $("#fireDays").innerHTML = out.join("");
 }
 
 async function saveNote(week, text) {
@@ -1581,6 +1599,20 @@ function lastWeekRange() {
 }
 
 function initHeatStats() {
+  $("#fireDays").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("button[data-day]");
+    if (!b) return;
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.disabled = true;
+    try {
+      await postJSON("/api/fire", { day: b.dataset.day, on });
+      $("#fireMsg").textContent = "";
+      await loadHeatStats();
+    } catch (e) {
+      $("#fireMsg").textContent = `Opslaan lukte niet: ${e.message || e}`;
+      b.disabled = false;
+    }
+  });
   const f = $("#gasForm");
   const [s, e] = lastWeekRange();
   f.start.value = s; f.end.value = e;

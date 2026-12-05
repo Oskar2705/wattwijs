@@ -82,16 +82,20 @@ def pump_day(r: dict[str, Any], portal: dict[str, Any] | None, is_today: bool) -
 
 def summarize_week(start: date, days: list[dict[str, Any]], gas: dict[str, float], today: date,
                    base: float = 0.0, weather: dict[str, float] | None = None,
-                   portal: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                   portal: dict[str, dict[str, Any]] | None = None,
+                   fire: set[str] | None = None) -> dict[str, Any]:
+    """Een week. Dagen met een vuurtje (`fire`) tellen mee in de totalen, maar niet in stroom en gas
+    per graaddag: de kachel verwarmde dan mee, dus die dagen zouden de week zuiniger laten lijken."""
     weather = weather or {}
     portal = portal or {}
+    fire = fire or set()
     by_day = {r["day"]: r for r in days}
     n_days = min(7, (today - start).days + 1)
     keys = [(start + timedelta(days=i)).isoformat() for i in range(n_days)]
 
     hp_wh = heat_wh = cop_hp_wh = cop_heat_wh = supply_w = gd = gd_hp_wh = 0.0
     gas_m3 = gd_gas = gd_gas_m3 = 0.0
-    gd_gas_days = 0
+    gd_gas_days = fire_days = 0
     hp_cost = 0.0
     priced = minutes = gas_days = temp_days = 0
     rooms: list[float] = []
@@ -133,15 +137,18 @@ def summarize_week(start: date, days: list[dict[str, Any]], gas: dict[str, float
         # verbruik pas tot nu. Anders lijkt de lopende week per graaddag te zuinig.
         t = day_temp(r, weather, k) if k < today.isoformat() else None
         g = degree_days(t)
+        burned = k in fire
+        fire_days += burned
         if g is not None:
             temps.append(t)
             temp_days += 1
-            gd += g
-            gd_hp_wh += h
+            if not burned:
+                gd += g
+                gd_hp_wh += h
         if k in gas:
             gas_days += 1
             gas_m3 += gas[k]
-            if g is not None:
+            if g is not None and not burned:
                 gd_gas += g
                 gd_gas_m3 += gas[k]
                 gd_gas_days += 1
@@ -151,7 +158,8 @@ def summarize_week(start: date, days: list[dict[str, Any]], gas: dict[str, float
         "days": n_days,
         "temp_days": temp_days,
         "gas_days": gas_days,
-        "degree_days": _r(gd) if temp_days else None,
+        "degree_days": _r(sum(degree_days(x) or 0.0 for x in temps)) if temp_days else None,
+        "fire_days": fire_days,
         "outdoor_temp": _r(sum(temps) / len(temps)) if temps else None,
         "hp_kwh": _r(hp_wh / 1000),
         "heat_kwh": _r(heat_wh / 1000) if heat_wh else None,
@@ -180,6 +188,7 @@ def weeks(today: date, n: int = 10) -> list[dict[str, Any]]:
     base = gas_base_m3_day()
     weather = db.weather_days(first.isoformat(), today.isoformat())
     portal = db.dw_days(first.isoformat(), today.isoformat())
+    fire = set(db.fire_days(first.isoformat(), today.isoformat()))
     out = []
     for i in range(n):
         s = first + timedelta(weeks=i)
@@ -187,5 +196,5 @@ def weeks(today: date, n: int = 10) -> list[dict[str, Any]]:
         wd = [r for r in days if s.isoformat() <= r["day"] < e]
         if not wd and not any(s.isoformat() <= k < e for k in [*gas, *portal]):
             continue
-        out.append(summarize_week(s, wd, gas, today, base, weather, portal))
+        out.append(summarize_week(s, wd, gas, today, base, weather, portal, fire))
     return list(reversed(out))

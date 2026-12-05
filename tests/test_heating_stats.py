@@ -217,3 +217,39 @@ def test_evening_mentions_boiler(monkeypatch):
     d = date(2043, 1, 6)  # dinsdag uit de vorige test: 1,5 uur ketel
     monkeypatch.setattr(config, "contract_start", "2099-01-01")
     assert "De cv-ketel sprong 1,5 uur bij." in "\n\n".join(notifier.story(d))
+
+
+def test_fire_days_left_out_per_degree_day():
+    mon = date(2040, 3, 5)
+    assert mon.weekday() == 0
+    for i in range(7):
+        _seed(mon + timedelta(days=i), outdoor=8.0, hp_w=600.0 if i in (2, 3) else 1200.0)  # vuurtje: pomp doet minder
+    db = get_db()
+    db.set_fire_day((mon + timedelta(days=2)).isoformat(), True)
+    db.set_fire_day((mon + timedelta(days=3)).isoformat(), True)
+    db.set_fire_day((mon + timedelta(days=3)).isoformat(), True)  # dubbel aanzetten mag
+    w = next(x for x in H.weeks(mon + timedelta(days=7), n=2) if x["week_start"] == mon.isoformat())
+    assert w["fire_days"] == 2
+    assert w["degree_days"] == 70.0  # het weer telt gewoon
+    assert w["hp_kwh"] == pytest.approx(5 * 14.4 + 2 * 7.2, abs=0.1)  # totaal ook
+    assert w["hp_kwh_per_dd"] == pytest.approx(14.4 / 10, abs=0.01)  # alleen de 5 dagen zonder vuur
+    db.set_fire_day((mon + timedelta(days=2)).isoformat(), False)
+    assert db.fire_days(mon.isoformat(), (mon + timedelta(days=6)).isoformat()) == [(mon + timedelta(days=3)).isoformat()]
+
+
+def test_api_fire():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app import main as M
+
+    from app.main import today
+    d = (today() - timedelta(days=1)).isoformat()
+    assert asyncio.run(M.fire_set(_Req({"day": d, "on": True}))) == {"day": d, "on": True}
+    assert d in M.fire_list()["days"] and d in M.heatstats()["fire_days"]
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(M.fire_set(_Req({"day": (today() + timedelta(days=1)).isoformat(), "on": True})))
+    assert e.value.status_code == 400
+    asyncio.run(M.fire_set(_Req({"day": d, "on": False})))
+    assert d not in M.fire_list()["days"]

@@ -447,6 +447,9 @@ a.btn { display: inline-block; text-decoration: none; }
 #hsTable td.note input { font: inherit; width: 100%; min-width: 9rem; padding: .2rem .35rem; border: 1px solid var(--rule); border-radius: 6px; }
 #hsTable .now td:first-child::after { content: " (nu)"; color: var(--ink-3); font-weight: 400; }
 .hs-form h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.fire-days { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+.fire-days button { border: 1px solid var(--rule); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: .4rem .8rem; font: inherit; font-weight: 700; cursor: pointer; min-width: 4.2rem; }
+.fire-days button[aria-pressed="true"] { background: #B4532A; border-color: #B4532A; color: #fff; }
 .hs-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin-top: .8rem; }
 .hs-row label { display: flex; align-items: center; gap: .4rem; font-size: .9rem; color: var(--ink-2); }
 .hs-row input { font: inherit; font-size: 1rem; padding: .35rem .5rem; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); }

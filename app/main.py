@@ -465,6 +465,7 @@ def heatstats(weeks: int = 10) -> dict[str, Any]:
         "weeks": heating_stats.weeks(today(), n),
         "gas": get_db().gas_periods(limit=50),
         "gas_base_m3_day": heating_stats.gas_base_m3_day(),
+        "fire_days": get_db().fire_days((today() - timedelta(days=13)).isoformat(), today().isoformat()),
         "base_temp": 18,
         "temp_source": "open-meteo" if weather.enabled() else "warmtepomp",
     }
@@ -495,6 +496,25 @@ async def gas_base(request: Request) -> dict[str, Any]:
     v = _num_field(await _json_body(request), "m3", 0, 10)
     get_db().set_kv("gas_base_m3_day", str(v))
     return {"gas_base_m3_day": v}
+
+
+@app.get("/api/fire")
+def fire_list(start: str | None = None, end: str | None = None) -> dict[str, Any]:
+    e = _parse_day(end)
+    s = _parse_day(start) if start else (date.fromisoformat(e) - timedelta(days=13)).isoformat()
+    return {"days": get_db().fire_days(s, e)}
+
+
+@app.post("/api/fire")
+async def fire_set(request: Request) -> dict[str, Any]:
+    body = await _json_body(request)
+    d = _parse_day(body.get("day"))
+    if date.fromisoformat(d) > today():
+        raise HTTPException(400, "Die dag is nog niet geweest.")
+    on = bool(body.get("on"))
+    get_db().set_fire_day(d, on)
+    log.info("Vuurtje %s: %s", d, "aan" if on else "uit")
+    return {"day": d, "on": on}
 
 
 @app.post("/api/heatstats/note")
