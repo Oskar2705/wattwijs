@@ -308,3 +308,11 @@ def test_panel_view_no_verdict_early_in_the_day(monkeypatch):
     out = {p["serial"]: p for p in M.panel_view(d)["panels"]}
     assert out["S3"]["status"] == "low"  # genoeg zon: nu wel een oordeel
     get_db().x("DELETE FROM panel_alert WHERE serial='S5'")
+
+
+def test_usage_split_is_whole_clause():
+    from app.notifier import usage_split
+    assert usage_split(19700, 12600, 0) == ", waarvan 12,6 kWh (64%) voor de warmtepomp"
+    assert usage_split(21500, 16100, 1100) == ", waarvan 16,1 kWh (75%) voor de warmtepomp en zo'n 1,1 kWh voor de airco's"
+    assert usage_split(5000, 0, 300) == ", waarvan zo'n 0,3 kWh voor de airco's"
+    assert usage_split(8000, 0, 0) == ""

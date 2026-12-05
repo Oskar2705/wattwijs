@@ -207,6 +207,17 @@ def share_text(pct: float) -> str:
     return f"{pct:.0f}%"
 
 
+def usage_split(house: float, hp: float, ac: float) -> str:
+    """', waarvan 12,6 kWh (64%) voor de warmtepomp en zo'n 1,1 kWh voor de airco's': een hele bijzin,
+    zodat 'Het huis gebruikte ...' + dit altijd een complete zin is."""
+    out = ""
+    if hp > 50 and house > 0:
+        out = f", waarvan {kwh(hp)} ({min(100, round(hp / house * 100))}%) voor de warmtepomp"
+    if ac > 50:
+        out += f" en zo'n {kwh(ac)} voor de airco's" if out else f", waarvan zo'n {kwh(ac)} voor de airco's"
+    return out
+
+
 # iOS toont van een webmelding maar 256 tekens tekst; daarna wordt hij afgekapt, midden in een woord.
 BODY_MAX = 240
 
@@ -254,12 +265,7 @@ def story(day: date) -> list[str]:
             else:
                 line += f", {'meer' if diff > 0 else 'minder'} dan de {_num(float(expected))} kWh die vanochtend verwacht werd"
         p1.append(line + ".")
-    use = f"Het huis gebruikte {kwh(house)}"
-    if hp > 50:
-        use += (f", waarvan de warmtepomp het meeste ({kwh(hp)})" if hp > house / 2 else f", waarvan de warmtepomp {kwh(hp)}")
-    if ac > 50:
-        use += f" en de airco's zo'n {kwh(ac)}"
-    p1.append(use + ".")
+    p1.append(f"Het huis gebruikte {kwh(house)}{usage_split(house, hp, ac)}.")
     boiler = t.get("boiler_h")
     if boiler is not None and boiler >= 0.1:
         mins = round(boiler * 60)
@@ -318,7 +324,7 @@ def build_evening(day: date) -> tuple[str, str] | None:
     if (t.get("minutes") or 0) < 600:
         return None
     g = lambda k: float(t.get(k) or 0.0)  # noqa: E731
-    solar, house, hp = g("solar_wh"), g("house_wh"), g("heatpump_wh")
+    solar, house, hp, ac = g("solar_wh"), g("house_wh"), g("heatpump_wh"), g("aircon_wh")
 
     if solar < 50:
         s1 = "De panelen wekten vandaag vrijwel niets op."
@@ -329,10 +335,7 @@ def build_evening(day: date) -> tuple[str, str] | None:
             diff = solar / 1000 - float(expected)
             s1 += ", ongeveer zoals verwacht" if abs(diff) < 0.3 else f", {'meer' if diff > 0 else 'minder'} dan verwacht"
         s1 += "."
-    s2 = f"Het huis gebruikte {kwh(house)}"
-    if hp > 50:
-        s2 += f", vooral de warmtepomp ({kwh(hp)})" if hp > house / 2 else f", waarvan de warmtepomp {kwh(hp)}"
-    s2 += "."
+    s2 = f"Het huis gebruikte {kwh(house)}{usage_split(house, hp, ac)}."
 
     money = ""
     priced, minutes = t.get("priced_minutes") or 0, t.get("minutes") or 0
