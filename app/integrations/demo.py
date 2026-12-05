@@ -308,7 +308,7 @@ class DemoPrices:
 
 @register("heating", "demo", "Demo (tado, 3 kamers)")
 async def run_heating(src: Source) -> None:
-    from .tado import TERMINATIONS, apply_change, comfort_changes
+    from .tado import TERMINATIONS, apply_change, away_changes, comfort_changes
 
     now = time.time()
     rooms = [
@@ -328,6 +328,8 @@ async def run_heating(src: Source) -> None:
         i = next(i for i, r in enumerate(rooms) if str(r["id"]) == str(room_id))
         if changes.get("mode") == "comfort":
             changes = comfort_changes(rooms[i], changes.get("target"), changes.get("hours"))
+        elif changes.get("mode") == "away":
+            changes = away_changes(float(changes.get("until") or 0))
         if changes.get("target") is not None and not 5 <= float(changes["target"]) <= 25:
             raise ValueError("temperatuur moet tussen 5 en 25 °C liggen")
         await asyncio.sleep(0.6)

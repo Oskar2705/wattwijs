@@ -230,3 +230,20 @@ def _app_with_rooms(fake, rooms_handler):
     app.router.add_get("/homes/{hid}/rooms", rooms_handler)
     app.router.add_get("/homes/{hid}/roomsAndDevices", fake.rooms_and_devices)
     return app
+
+
+def test_away_until_lead_time_before_return():
+    from app.integrations import tado
+
+    now = 1_800_000_000.0
+    lead = tado.config.tado_away_lead_hours
+    ch = tado.away_changes(now + 10 * 3600, now)  # tien uur weg
+    assert ch["target"] == tado.config.tado_away_temp
+    assert ch["hours"] == pytest.approx(10 - lead)  # daarna weer het schema, op tijd warm
+    for bad in (now - 60, now + (lead + 0.2) * 3600, now + 15 * 86400):  # voorbij, te kort, te lang
+        with pytest.raises(ValueError):
+            tado.away_changes(bad, now)
+    room = {"id": 1, "on": True, "target": 17.2, "mode": "schedule"}
+    r = tado.apply_change(room, ch, "next_block")
+    assert r["mode"] == "manual" and r["manual_type"] == "TIMER" and r["target"] == 16.0
+    assert r["manual_until"] == now + (10 - lead) * 3600

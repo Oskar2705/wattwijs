@@ -407,6 +407,14 @@ a.btn { display: inline-block; text-decoration: none; }
 .alert-strip.verdict { padding-right: 3rem; }
 .tabs .sm { display: none; }
 @media (max-width: 520px) { .tabs.five .lg { display: none; } .tabs.five .sm { display: inline; } }
+.btn.away { width: 100%; text-align: left; display: grid; gap: .1rem; padding: .7rem 1.1rem; border-radius: 14px; margin-top: .5rem; background: var(--surface); color: var(--ink); border: 1px solid var(--rule); }
+.btn.away small { font-weight: 400; font-size: .8rem; color: var(--ink-2); }
+.btn.away.stop { border: 2px solid var(--accent); }
+.away-form { margin-top: .6rem; padding: .8rem 1rem; border: 1px solid var(--rule); border-radius: 14px; display: grid; gap: .6rem; }
+.away-form label { display: grid; gap: .3rem; font-weight: 700; }
+.away-form input { font: inherit; padding: .45rem .6rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.away-btns { display: flex; gap: .5rem; flex-wrap: wrap; }
+.away-form .hint { margin: 0; }
 .btn.comfort.stop { background: var(--surface); color: var(--ink); border: 2px solid #9E3369; }
 
 /* ================= airco-timers ================= */

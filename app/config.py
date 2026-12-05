@@ -96,6 +96,10 @@ class Config:
     tado_room_names: str = field(default_factory=lambda: _str("TADO_ROOM_NAMES"))
     tado_comfort_temp: float = field(default_factory=lambda: _float("TADO_COMFORT_TEMP", 21))
     tado_comfort_hours: float = field(default_factory=lambda: _float("TADO_COMFORT_HOURS", 3))
+    # Knop "Afwezig": zo laag terwijl je weg bent, en zoveel uur voor je thuiskomst weer naar het schema
+    # (een warmtepomp warmt langzaam en het zuinigst met lage aanvoer, dus ruim op tijd beginnen)
+    tado_away_temp: float = field(default_factory=lambda: _float("TADO_AWAY_TEMP", 16))
+    tado_away_lead_hours: float = field(default_factory=lambda: _float("TADO_AWAY_LEAD_HOURS", 2.5))
     # Airco's (Mitsubishi Heavy WF-RAC): "Name=host[:port];Name=host[:port]"
     airco_units: str = field(default_factory=lambda: _str("AIRCO_UNITS"))
     # 0 = alleen uitlezen, het tabblad Airco toont dan geen knoppen

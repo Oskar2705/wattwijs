@@ -371,6 +371,7 @@ def heating_view() -> dict[str, Any]:
         "rooms": src.values.get("rooms", []),
         "tado": src.values.get("tado") or {},
         "comfort": {"temp": config.tado_comfort_temp, "hours": config.tado_comfort_hours},
+        "away": {"temp": config.tado_away_temp, "lead_hours": config.tado_away_lead_hours},
         "error": src.last_error,
         "updated": src.updated,
     }
@@ -429,9 +430,14 @@ async def heating_set(room_id: str, request: Request) -> dict[str, Any]:
         body = await request.json()
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "Ongeldig verzoek.") from None
-    changes = {k: body.get(k) for k in ("target", "mode", "hours") if body.get(k) is not None}
-    if changes.get("mode") not in (None, "schedule", "off", "comfort"):
+    changes = {k: body.get(k) for k in ("target", "mode", "hours", "until") if body.get(k) is not None}
+    if changes.get("mode") not in (None, "schedule", "off", "comfort", "away"):
         raise HTTPException(400, "Onbekende stand.")
+    if changes.get("mode") == "away":
+        try:
+            changes["until"] = float(changes["until"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "Vul in hoe laat je terug bent.") from None
     log.info("Verwarming kamer %s: %s", room_id, changes)
     try:
         return await asyncio.wait_for(src.control(room_id, changes), timeout=30)

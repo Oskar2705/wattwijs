@@ -355,7 +355,7 @@ def apply_change(room: dict[str, Any], changes: dict[str, Any], termination: str
         r.update(on=True, target=round(float(changes["target"]) * 2) / 2, mode="manual",
                  manual_type=TERMINATIONS.get(termination), pending=True)
         if changes.get("hours"):
-            r.update(manual_type="TIMER", manual_until=time.time() + float(changes["hours"]) * 3600)
+            r.update(manual_type="TIMER", manual_until=changes.get("ends_at") or time.time() + float(changes["hours"]) * 3600)
     return r
 
 
@@ -365,6 +365,25 @@ def comfort_changes(room: dict[str, Any], temp: float | None = None, hours: floa
     current = room.get("target") if room.get("on") else None
     return {"target": max(t, float(current)) if current is not None and temp is None else t,
             "hours": float(hours if hours is not None else config.tado_comfort_hours)}
+
+
+AWAY_MIN_HOURS = 0.5    # korter laag zetten loont niet: het huis koelt in een half uur nauwelijks af
+AWAY_MAX_DAYS = 14
+
+
+def away_changes(until: float, now: float | None = None) -> dict[str, Any]:
+    """"Afwezig": laag (TADO_AWAY_TEMP) tot TADO_AWAY_LEAD_HOURS voor thuiskomst. Daarna loopt de
+    tado-timer af en geldt het schema weer, zodat het huis op tijd warm is. tado regelt de timer zelf:
+    er hoeft niets op de server te blijven lopen."""
+    now = time.time() if now is None else now
+    if until <= now:
+        raise ValueError("die tijd is al geweest")
+    if until - now > AWAY_MAX_DAYS * 86400:
+        raise ValueError(f"kies een tijd binnen {AWAY_MAX_DAYS} dagen")
+    hours = (until - now) / 3600 - config.tado_away_lead_hours
+    if hours < AWAY_MIN_HOURS:
+        raise ValueError("je bent zo kort weg dat lager zetten niets oplevert; de verwarming blijft volgens schema")
+    return {"target": float(config.tado_away_temp), "hours": hours, "ends_at": until - config.tado_away_lead_hours * 3600}
 
 
 def publish(src: Source, rooms: list[dict[str, Any]], client: TadoClient | None, login: dict[str, Any] | None,
@@ -432,6 +451,8 @@ async def run(src: Source) -> None:
                 raise KeyError(room_id)
             if changes.get("mode") == "comfort":
                 changes = comfort_changes(rooms[idx], changes.get("target"), changes.get("hours"))
+            elif changes.get("mode") == "away":
+                changes = away_changes(float(changes.get("until") or 0))
             term = config.tado_manual_until
             try:
                 if changes.get("mode") == "schedule":

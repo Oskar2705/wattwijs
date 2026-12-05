@@ -1346,7 +1346,7 @@ function initAircon() {
 }
 
 /* ================= verwarming (tado) ================= */
-const heat = { data: null, busy: new Set(), msg: {}, pending: {} };
+const heat = { data: null, busy: new Set(), msg: {}, pending: {}, awayOpen: null, awayValue: null };
 
 async function loadHeating() {
   heat.data = await getJSON("/api/heating");
@@ -1371,6 +1371,7 @@ function heatModeLine(r) {
   if (r.pending) return "Opdracht verstuurd; tado bevestigt bij de volgende update.";
   if (r.mode === "boost") return "Boost staat aan.";
   if (r.mode === "manual") {
+    if (isAway(r)) return `Afwezig tot ${when(r.manual_until)}, daarna weer volgens schema.`;
     if (r.manual_until) return `Handmatig tot ${clock(r.manual_until)}, daarna weer volgens schema.`;
     if (r.manual_type === "NEXT_TIME_BLOCK") return "Handmatig tot het volgende blok in het schema.";
     return "Handmatig, tot je het terugzet op schema.";
@@ -1382,9 +1383,42 @@ function heatModeLine(r) {
   return "Volgens schema.";
 }
 
+// Dag erbij als het niet vandaag is: "13:30" of "zo 13:30".
+const when = (ts) => {
+  ts = Math.round(ts / 60) * 60;  // tado's timer loopt op de seconde: 21:29:58 is 21:30
+  const d = new Date(ts * 1000);
+  return localDate(d) === localDate() ? clock(ts) : `${d.toLocaleDateString("nl-NL", { weekday: "short" })} ${clock(ts)}`;
+};
+const awaySettings = () => (heat.data && heat.data.away) || { temp: 16, lead_hours: 2.5 };
+// Afwezig = een tado-timer op de afwezig-temperatuur (of lager).
+const isAway = (r) => r.mode === "manual" && r.manual_type === "TIMER" && r.manual_until && r.target != null && r.target <= awaySettings().temp + 0.25;
+
+function awayBlock(r, dis) {
+  const a = awaySettings();
+  if (isAway(r)) {
+    const back = r.manual_until + a.lead_hours * 3600;
+    return `<button class="btn away stop" data-act="hschedule" ${dis}>Ik ben thuis<small>Afwezig: ${nl1.format(r.target)} °C. Om ${when(r.manual_until)} warmt het huis weer op, op tijd voor ${when(back)}. Tik om nu al terug te gaan naar het schema.</small></button>`;
+  }
+  if (heat.awayOpen === r.id) {
+    return `<form class="away-form" data-room="${esc(r.id)}">
+      <label>Hoe laat ben je terug? <input type="datetime-local" name="until" value="${heat.awayValue || defaultReturn()}" min="${localDate()}T00:00" required></label>
+      <div class="away-btns"><button class="btn" type="submit" ${dis}>Zet op afwezig</button><button class="btn ghost" type="button" data-act="haway-cancel">Annuleer</button></div>
+      <p class="hint">Tot ${nl1.format(a.lead_hours)} uur voor je terugkomt staat de kamer op ${nl1.format(a.temp)} °C. Daarna warmt de warmtepomp rustig op. Voor een paar uur weg loont het niet; dan kun je hem gewoon laten staan.</p>
+    </form>`;
+  }
+  return `<button class="btn away" data-act="haway" ${dis}>Afwezig<small>Ik ben een dag of langer weg</small></button>`;
+}
+
+function defaultReturn() {
+  // Standaard: vandaag om 18:00, of morgen als dat al (bijna) geweest is.
+  const d = new Date();
+  if (d.getHours() >= 14) d.setDate(d.getDate() + 1);
+  return `${localDate(d)}T18:00`;
+}
+
 function comfortBtn(r, dis) {
   const c = (heat.data && heat.data.comfort) || { temp: 21, hours: 3 };
-  const warming = r.mode === "manual" && r.manual_type === "TIMER" && r.manual_until;
+  const warming = r.mode === "manual" && r.manual_type === "TIMER" && r.manual_until && !isAway(r);
   // Tijdens het opwarmen wordt dezelfde knop "Stop opwarmen": per ongeluk getikt is zo hersteld.
   if (warming) {
     return `<button class="btn comfort stop" data-act="hschedule" ${dis}>Stop opwarmen<small>warmt nu op tot ${clock(r.manual_until)}; tik om terug te gaan naar het schema</small></button>`;
@@ -1410,6 +1444,7 @@ function heatCard(r) {
       </div>
     </div>
     ${comfortBtn(r, dis)}
+    ${awayBlock(r, dis)}
     <div class="ac-row">
       <div class="ac-modes" role="group" aria-label="Stand">
         <button data-act="hschedule" aria-pressed="${r.mode === "schedule"}" ${dis}>Volgens schema</button>
@@ -1490,8 +1525,27 @@ function initHeating() {
     if (b.dataset.act === "hup") heatNudge(r, 0.5);
     else if (b.dataset.act === "hdown") heatNudge(r, -0.5);
     else if (b.dataset.act === "hcomfort") heatCommand(r.id, { mode: "comfort" }, (x) => `Warmt op naar ${nl1.format(x.target)} °C tot ${clock(x.manual_until)}.`);
-    else if (b.dataset.act === "hschedule") heatCommand(r.id, { mode: "schedule" }, () => b.classList.contains("stop") ? "Opwarmen gestopt, weer volgens schema." : "Weer volgens schema.");
+    else if (b.dataset.act === "hschedule") heatCommand(r.id, { mode: "schedule" }, () => b.classList.contains("away") ? "Welkom thuis: weer volgens schema." : b.classList.contains("stop") ? "Opwarmen gestopt, weer volgens schema." : "Weer volgens schema.");
+    else if (b.dataset.act === "haway") { heat.awayOpen = r.id; heat.awayValue = null; renderHeating(); }
+    else if (b.dataset.act === "haway-cancel") { heat.awayOpen = null; renderHeating(); }
     else if (b.dataset.act === "hoff") heatCommand(r.id, { mode: "off" }, () => "Verwarming staat uit in deze kamer.");
+  });
+  // Het formulier wordt bij elke verversing opnieuw getekend: onthoud wat er al is ingevuld.
+  $("#heatRooms").addEventListener("input", (e) => { if (e.target.name === "until") heat.awayValue = e.target.value; });
+  $("#heatRooms").addEventListener("submit", (e) => {
+    const f = e.target.closest(".away-form");
+    if (!f) return;
+    e.preventDefault();
+    const until = new Date(f.until.value).getTime() / 1000;
+    const a = awaySettings();
+    if (until - Date.now() / 1000 < (a.lead_hours + 0.5) * 3600) {
+      // Zo kort weg: het huis koelt nauwelijks af, dus lager zetten levert niets op.
+      heat.awayOpen = null;
+      heat.msg[f.dataset.room] = { text: until < Date.now() / 1000 ? "Die tijd is al geweest." : "Voor zo kort weg loont lager zetten niet. De verwarming blijft gewoon volgens schema." };
+      return renderHeating();
+    }
+    heat.awayOpen = null;
+    heatCommand(f.dataset.room, { mode: "away", until }, (x) => `Afwezig: ${nl1.format(x.target)} °C tot ${when(x.manual_until)}. Daarna warmt het huis op voor je thuiskomst.`);
   });
   $("#heatNote").addEventListener("click", async (e) => {
     if (!e.target.closest("[data-act=hlogout]")) return;
