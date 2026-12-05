@@ -174,8 +174,9 @@ def summarize_week(start: date, days: list[dict[str, Any]], gas: dict[str, float
         "gas_m3_per_dd": _r(max(gd_gas_m3 - base * gd_gas_days, 0.0) / gd_gas, 3) if gd_gas > 0.5 else None,
         "hp_cost": _r(hp_cost, 2) if minutes and priced >= 0.9 * minutes else None,
         "note": get_db().get_kv(f"heating_note_{start.isoformat()}") or "",
-        "pump_source": (sources.pop() if len(sources) == 1 else "gemengd") if sources else None,
+        # eerst de bijverwarming: sources.pop() hieronder maakt de set leeg
         "backup_kwh": _r(backup, 2) if "dewarmte" in sources else None,
+        "pump_source": (sources.pop() if len(sources) == 1 else "gemengd") if sources else None,
     }
 
 

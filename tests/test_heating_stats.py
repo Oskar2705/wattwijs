@@ -253,3 +253,14 @@ def test_api_fire():
     assert e.value.status_code == 400
     asyncio.run(M.fire_set(_Req({"day": d, "on": False})))
     assert d not in M.fire_list()["days"]
+
+
+def test_backup_heater_reported_from_pump_meter():
+    mon = date(2044, 1, 4)
+    assert mon.weekday() == 0
+    d0 = int(datetime.combine(mon, datetime.min.time(), tzinfo=config.tz).timestamp())
+    # twee hele dagen pompmeter; de tweede dag 0,5 kWh per uur elektrische bijverwarming in 4 uur
+    get_db().save_dw_hours([(d0 + h * 3600, 1.0, 0.25, 0.5 if 24 <= h < 28 else 0.0) for h in range(48)])
+    w = H.weeks(mon + timedelta(days=2), n=1)[0]
+    assert w["pump_source"] == "dewarmte"
+    assert w["backup_kwh"] == 2.0
