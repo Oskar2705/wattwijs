@@ -965,6 +965,7 @@ async function renderPush() {
     box.innerHTML = `<p>Pushmeldingen staan uit op de server (<code>PUSH_ENABLED</code>).</p>`;
     return;
   }
+  if (window.feithNative) return renderPushNative(box);
   if (isIOS && !isStandalone()) {
     box.innerHTML = `<h3>Eerst de app op je beginscherm zetten</h3>
       <p>Op een iPhone kunnen meldingen alleen binnenkomen als ${esc(APP_NAME)} als app op het beginscherm staat.</p>
@@ -1011,6 +1012,58 @@ async function renderPush() {
     return;
   }
 
+  renderPushSettings(box, sub.endpoint, prefs, async () => {
+    await postJSON("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+    renderPush();
+  });
+}
+
+// In de iOS-app is er geen service worker: de app regelt de meldingen zelf via Apple (APNs)
+// en geeft ons het endpoint ("apns:<token>") via window.feithNative.
+const nativePost = (msg) => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.feith
+  && window.webkit.messageHandlers.feith.postMessage(msg);
+
+async function renderPushNative(box) {
+  const n = window.feithNative;
+  let prefs = null;
+  if (n.endpoint) prefs = (await postJSON("/api/push/status", { endpoint: n.endpoint }).catch(() => ({}))).prefs;
+  if (n.endpoint && prefs) {
+    return renderPushSettings(box, n.endpoint, prefs, async () => {
+      await postJSON("/api/push/unsubscribe", { endpoint: n.endpoint }).catch(() => {});
+      nativePost({ action: "disablePush" });
+      n.endpoint = null;
+      renderPush();
+    });
+  }
+  const denied = n.permission === "denied";
+  box.innerHTML = `<h3>Meldingen ontvangen</h3>
+    <p>Krijg elke ochtend het goedkoopste moment voor de vaatwasser en wasmachine, een seintje als er een zonnepaneel kapot is, en af en toe een leuk record.</p>
+    ${!pushCfg.apns ? `<p class="push-msg err">De server is nog niet ingesteld voor meldingen naar de app (APNs). Vraag de beheerder om dat te doen.</p>` : ""}
+    ${denied ? `<p class="push-msg err">Meldingen zijn uitgezet voor deze app. Zet ze aan via Instellingen → Meldingen → ${esc(APP_NAME)}, en probeer het opnieuw.</p>` : ""}
+    <div class="btns"><button class="btn" id="pushOn" ${denied || !pushCfg.apns ? "disabled" : ""}>Meldingen aanzetten</button></div>
+    <div class="push-msg" id="pushMsg"></div>`;
+  $("#pushOn").addEventListener("click", (e) => {
+    e.target.disabled = true;
+    pushMsg("Even geduld…");
+    const done = async (ev) => {
+      window.removeEventListener("feith-native-push", done);
+      const d = ev.detail || {};
+      if (d.error || !d.endpoint) {
+        e.target.disabled = false;
+        return pushMsg(`Aanzetten lukte niet: ${d.error || "geen antwoord van de app"}`, true);
+      }
+      n.endpoint = d.endpoint;
+      await postJSON("/api/push/test", { endpoint: d.endpoint }).catch(() => {});
+      renderPush();
+    };
+    window.addEventListener("feith-native-push", done);
+    nativePost({ action: "enablePush" });
+  });
+}
+
+function renderPushSettings(box, endpoint, prefs, turnOff) {
+  const sub = { endpoint };
   box.innerHTML = `<h3>Meldingen staan aan</h3>
     <p>Kies welke meldingen je op deze telefoon wilt krijgen.</p>
     <ul class="switches">${pushCfg.kinds.map((k) => `<li><span>${esc(k.label)}</span>
@@ -1037,11 +1090,7 @@ async function renderPush() {
     .then(() => pushMsg("Ochtendbericht verstuurd.")).catch((err) => pushMsg(`Versturen lukte niet: ${err.message}`, true)));
   $("#pushEvening").addEventListener("click", () => postJSON("/api/push/test", { endpoint: sub.endpoint, kind: "evening" })
     .then(() => pushMsg("Avondoverzicht verstuurd.")).catch((err) => pushMsg(`Versturen lukte niet: ${err.message}`, true)));
-  $("#pushOff").addEventListener("click", async () => {
-    await postJSON("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {});
-    await sub.unsubscribe().catch(() => {});
-    renderPush();
-  });
+  $("#pushOff").addEventListener("click", turnOff);
 }
 
 /* ================= airco ================= */

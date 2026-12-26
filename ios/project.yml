@@ -1,0 +1,45 @@
+# Projectbeschrijving voor XcodeGen: `xcodegen` maakt hier Wattwijs.xcodeproj van.
+name: Wattwijs
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: $(WATTWIJS_TEAM)
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Wattwijs:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: Wattwijs
+        PRODUCT_BUNDLE_IDENTIFIER: $(WATTWIJS_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Wattwijs.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: WattwijsWidget
+  WattwijsWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: WattwijsWidget
+        PRODUCT_BUNDLE_IDENTIFIER: $(WATTWIJS_BUNDLE_ID).widget
+        INFOPLIST_FILE: Widget/Info.plist
+        SKIP_INSTALL: YES

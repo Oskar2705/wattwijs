@@ -1,0 +1,10 @@
+// Standaardinstellingen van de iOS-app. Zet je eigen waarden in Local.xcconfig
+// (kopie van Local.xcconfig.example; dat bestand gaat niet mee in git).
+
+APP_DISPLAY_NAME = Wattwijs
+WATTWIJS_BUNDLE_ID = nl.example.wattwijs
+WATTWIJS_TEAM =
+// Let op: in dit soort bestanden begint // een opmerking, daarom https:/$()/ in plaats van https://
+WATTWIJS_URL = https:/$()/wattwijs.example
+
+#include? "Local.xcconfig"

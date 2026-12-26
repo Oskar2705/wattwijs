@@ -634,8 +634,22 @@ def panel_view(day: str | None = None) -> dict[str, Any]:
 
 @app.get("/api/push/config")
 def push_config() -> dict[str, Any]:
+    from . import apns
+
     return {"enabled": config.push_enabled, "public_key": push.public_key() if config.push_enabled else None,
-            "kinds": push.KINDS}
+            "kinds": push.KINDS, "apns": apns.configured()}
+
+
+@app.post("/api/push/apns")
+async def push_apns(request: Request) -> dict[str, Any]:
+    """De iOS-app meldt zijn apparaattoken aan; daarna werkt hij als elk ander abonnement."""
+    body = await _json_body(request)
+    try:
+        endpoint, prefs = push.subscribe_apns(str(body.get("token") or ""), bool(body.get("sandbox")),
+                                              body.get("prefs"), body.get("label") or "iPhone-app")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"endpoint": endpoint, "prefs": prefs}
 
 
 @app.post("/api/push/subscribe")

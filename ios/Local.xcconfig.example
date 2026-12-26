@@ -1,0 +1,10 @@
+// Kopieer dit bestand naar Local.xcconfig en vul je eigen gegevens in.
+
+// Naam onder het icoon en boven de widget
+APP_DISPLAY_NAME = Paleis Feith
+// Eigen, unieke bundle-ID (omgekeerde domeinnaam); de widget krijgt automatisch .widget erachter
+WATTWIJS_BUNDLE_ID = nl.oshark.paleisfeith
+// Team ID uit developer.apple.com → Membership details
+WATTWIJS_TEAM = ABCDE12345
+// Adres van je Wattwijs-server; schrijf // als /$()/
+WATTWIJS_URL = https:/$()/stroomnetfeith.oshark.nl

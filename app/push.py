@@ -1,7 +1,9 @@
-"""Pushmeldingen naar de webapp op het beginscherm (Web Push met VAPID).
+"""Pushmeldingen naar de webapp op het beginscherm (Web Push met VAPID) en naar de iOS-app (APNs).
 
 Er is geen externe dienst nodig: de server versleutelt het bericht en stuurt het
-naar de pushdienst van het toestel (bij een iPhone die van Apple).
+naar de pushdienst van het toestel (bij een iPhone die van Apple). Een iOS-app staat
+in dezelfde tabel als een webabonnement, met als endpoint "apns:<token>", zodat
+instellingen per soort melding voor beide hetzelfde werken.
 
 Soorten meldingen (per telefoon aan of uit te zetten):
   morning   ochtendtip: goedkoopste tijdvak, gisteren, en een eventueel defect paneel
@@ -90,6 +92,22 @@ def subscribe(sub: dict[str, Any], prefs: dict[str, bool] | None, label: str | N
     return get_prefs(sub["endpoint"]) or merged
 
 
+def subscribe_apns(token: str, sandbox: bool, prefs: dict[str, bool] | None, label: str | None) -> tuple[str, dict[str, bool]]:
+    """Registreert de iOS-app. Geeft (endpoint, voorkeuren) terug."""
+    token = (token or "").strip().lower()
+    if not (32 <= len(token) <= 200) or any(c not in "0123456789abcdef" for c in token):
+        raise ValueError("ongeldig apparaattoken")
+    endpoint = f"apns:{token}"
+    sub = {"type": "apns", "endpoint": endpoint, "token": token, "sandbox": bool(sandbox)}
+    merged = {**DEFAULT_PREFS, **{k: bool(v) for k, v in (prefs or {}).items() if k in DEFAULT_PREFS}}
+    get_db().x(
+        "INSERT INTO push_sub(endpoint, sub, prefs, label, created) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(endpoint) DO UPDATE SET sub=excluded.sub, label=COALESCE(excluded.label, push_sub.label)",
+        (endpoint, json.dumps(sub), json.dumps(merged), label, time.time()),
+    )
+    return endpoint, get_prefs(endpoint) or merged
+
+
 def get_prefs(endpoint: str) -> dict[str, bool] | None:
     r = get_db().q("SELECT prefs FROM push_sub WHERE endpoint=?", (endpoint,))
     return {**DEFAULT_PREFS, **json.loads(r[0]["prefs"])} if r else None
@@ -121,6 +139,10 @@ def subscriptions(kind: str | None = None) -> list[dict[str, Any]]:
 
 
 def _send_sync(sub: dict[str, Any], payload: dict[str, Any]) -> tuple[bool, str]:
+    if sub.get("type") == "apns":
+        from . import apns
+
+        return apns.send_sync(sub, payload)
     from pywebpush import WebPushException, webpush
 
     try:

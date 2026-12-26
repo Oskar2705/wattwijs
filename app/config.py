@@ -138,6 +138,11 @@ class Config:
     # Pushmeldingen (webapp op het beginscherm)
     push_enabled: bool = field(default_factory=lambda: _bool("PUSH_ENABLED", True))
     push_contact: str = field(default_factory=lambda: _str("PUSH_CONTACT"))
+    # Meldingen naar de iOS-app (zie app/apns.py en ios/README.md)
+    apns_key_file: str = field(default_factory=lambda: _str("APNS_KEY_FILE"))
+    apns_key_id: str = field(default_factory=lambda: _str("APNS_KEY_ID"))
+    apns_team_id: str = field(default_factory=lambda: _str("APNS_TEAM_ID"))
+    apns_topic: str = field(default_factory=lambda: _str("APNS_TOPIC"))
     push_morning_time: str = field(default_factory=lambda: _str("PUSH_MORNING_TIME", "07:30"))
     push_evening_time: str = field(default_factory=lambda: _str("PUSH_EVENING_TIME", "21:00"))
     push_weekly_time: str = field(default_factory=lambda: _str("PUSH_WEEKLY_TIME", "19:00"))  # zondag
