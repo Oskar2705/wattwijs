@@ -16,6 +16,9 @@ Per paneel en per dag:
               zo geeft een randpaneel dat per dag wisselt geen valse meldingen
   * een kapot paneel telt niet mee als maatstaf voor zijn buren
   * kapot   = minder dan PANEL_DEAD_SHARE van de rest, altijd en ook op donkere dagen
+  * levend  = op een donkere dag minstens PANEL_ALIVE_SHARE van de rest: te weinig zon voor een
+              oordeel over 'te laag', maar wel genoeg om te zien dat een kapot gemeld paneel
+              weer werkt (anders blijft zo'n melding de hele winter staan)
 
 Zonder PANEL_LAYOUT geldt alleen de regel 'kapot': dat is de enige vergelijking
 die over verschillende rijen heen betrouwbaar is.
@@ -38,9 +41,10 @@ from .db import get_db
 
 log = logging.getLogger(__name__)
 
-OK, LOW, SKIP = "ok", "low", "skip"
+OK, LOW, SKIP, ALIVE = "ok", "low", "skip", "alive"
 BASELINE_DAYS = int(os.getenv("PANEL_BASELINE_DAYS", "30"))
 DEAD_SHARE = float(os.getenv("PANEL_DEAD_SHARE", "0.25"))
+ALIVE_SHARE = float(os.getenv("PANEL_ALIVE_SHARE", "0.6"))
 MIN_BASELINE_DAYS = 5
 
 
@@ -131,7 +135,8 @@ def evaluate_day(
         elif share is not None and share < dead_share:
             status, reason = LOW, "dead"  # levert (bijna) niets
         elif ref < min_reference_wh:
-            status = SKIP
+            # Donker: geen oordeel over 'te laag', maar een paneel dat duidelijk meedoet leeft.
+            status = ALIVE if share is not None and share >= ALIVE_SHARE else SKIP
         elif below is not None and below <= -threshold_pct:
             status, reason = LOW, "low"
         else:
@@ -149,12 +154,22 @@ def evaluate_day(
     return result
 
 
-def streak(statuses: list[str], needed: int) -> tuple[bool, bool]:
-    """statuses: nieuwste eerst. Geeft (probleem, hersteld) terug."""
-    meaningful = [s for s in statuses if s != SKIP]
+def streak(statuses: list[str], needed: int, dead_alert: bool = False) -> tuple[bool, bool]:
+    """statuses: nieuwste eerst. Geeft (probleem, hersteld) terug.
+
+    Een donkere dag waarop het paneel meedoet (ALIVE) telt niet mee voor 'te laag', wel als
+    herstel van een paneel dat als kapot gemeld is (`dead_alert`)."""
+    meaningful = [s for s in statuses if s not in (SKIP, ALIVE)]
     problem = len(meaningful) >= needed and all(s == LOW for s in meaningful[:needed])
-    recovered = bool(meaningful) and meaningful[0] == OK
+    seen = [s for s in statuses if s != SKIP and (dead_alert or s != ALIVE)]
+    recovered = bool(seen) and seen[0] in (OK, ALIVE)
     return problem, recovered
+
+
+def is_dead_alert(alert: dict[str, Any]) -> bool:
+    """Is de melding geopend omdat het paneel (bijna) niets leverde? (afwijking -75% of erger)"""
+    dev = alert.get("deviation")
+    return dev is not None and dev <= -(1 - DEAD_SHARE) * 100
 
 
 def baseline_from(shares: list[float]) -> tuple[float, float] | None:
@@ -234,7 +249,8 @@ async def run_check(day: str, send_mail: bool = True) -> list[str]:
 
     for serial, row in rows_today.items():
         statuses = [per_day[d].get(serial, {}).get("status", SKIP) for d in days]
-        problem, recovered = streak(statuses, config.panel_consecutive_days)
+        dead_alert = serial in open_alerts and is_dead_alert(open_alerts[serial])
+        problem, recovered = streak(statuses, config.panel_consecutive_days, dead_alert)
         latest = per_day[days[0]].get(serial, {})
         if problem and serial not in open_alerts:
             history = []
@@ -297,7 +313,8 @@ async def run_check(day: str, send_mail: bool = True) -> list[str]:
                     config.split(config.alert_to),
                     subject,
                     f"Paneel {display_name(row['name'])} (optimizer {serial}) wekte op {days[0]} weer op "
-                    "zoals het normaal doet. De melding is gesloten." + mailer.footer(),
+                    + ("zoals het normaal doet." if latest.get("status") == OK else "net als de panelen ernaast.")
+                    + " De melding is gesloten." + mailer.footer(),
                 )
             messages.append(subject)
     return messages

@@ -10,7 +10,7 @@ import pytest
 from app.integrations.aecc import AeccClient, parse_energy_parameter
 from app.integrations.dewarmte import parse_product
 from app.integrations.solaredge import panels_from_structure
-from app.panels import LOW, OK, SKIP, evaluate_day, streak
+from app.panels import ALIVE, LOW, OK, SKIP, evaluate_day, streak
 from app.recorder import MinuteAccumulator
 from app.state import LiveState
 
@@ -130,8 +130,10 @@ def test_without_layout_only_dead_panels_are_flagged():
 
 def test_dark_day_skips_but_catches_dead_panel():
     ev = evaluate_day(_rows([60, 55, 58, 0]), 20, 100, layout=[])
-    assert ev["P0"]["status"] == SKIP
+    assert ev["P0"]["status"] == ALIVE  # te donker voor 'te laag', maar hij doet duidelijk mee
     assert ev["P3"]["status"] == LOW
+    ev = evaluate_day(_rows([60, 55, 58, 30]), 20, 100, layout=[])
+    assert ev["P3"]["status"] == SKIP  # half zoveel: op een donkere dag geen oordeel
 
 
 def test_streak_rules():
@@ -140,6 +142,9 @@ def test_streak_rules():
     assert streak([LOW, OK, LOW], 2) == (False, False)
     assert streak([OK, LOW, LOW], 2) == (False, True)
     assert streak([LOW], 2) == (False, False)
+    # donkere dag waarop het paneel meedoet: geen herstel van 'te laag', wel van 'kapot'
+    assert streak([ALIVE, LOW, LOW], 2) == (True, False)
+    assert streak([ALIVE, SKIP, LOW, LOW], 2, dead_alert=True) == (True, True)
 
 
 def test_accumulator_splits_signs():
@@ -178,6 +183,30 @@ def test_run_check_opens_and_closes_alert():
     day("2026-10-04", False)
     assert asyncio.run(P.run_check("2026-10-04")) == ["Zonnepaneel 1.1.2 werkt weer normaal"]
     assert db.open_alerts() == []
+
+
+def test_dead_alert_closes_on_dark_winter_day():
+    """Een kapot gemeld paneel dat in december weer werkt: de melding moet niet tot het voorjaar blijven."""
+    from app import panels as P
+    from app.db import get_db
+
+    db = get_db()
+    names = {f"Q{i}": {"name": f"2.1.{i}", "group": "S2", "order": str(i)} for i in range(5)}
+
+    def day(d, wh, broken):
+        e = {s: wh for s in names}
+        if broken:
+            e["Q3"] = 0.0
+        db.save_panel_day(d, names, e, final=True)
+
+    day("2027-11-01", 400.0, True)
+    day("2027-11-02", 400.0, True)
+    assert asyncio.run(P.run_check("2027-11-02")) == ["Zonnepaneel 2.1.3 levert (bijna) niets meer op"]
+    day("2027-12-24", 90.0, True)  # donker en nog steeds kapot: melding blijft
+    assert asyncio.run(P.run_check("2027-12-24")) == []
+    day("2027-12-25", 90.0, False)  # donker, maar hij doet weer mee
+    assert asyncio.run(P.run_check("2027-12-25")) == ["Zonnepaneel 2.1.3 werkt weer normaal"]
+    assert not [a for a in db.open_alerts() if a["serial"] == "Q3"]
 
 
 # Echte waarden uit het SolarEdge-portaal (11 optimizers in één string, 3 rijen op het dak).
@@ -230,7 +259,7 @@ def test_degraded_panel_flagged_against_row_neighbours():
 def test_dark_day_still_catches_dead_panel_real():
     ev = evaluate_day(_day({k: v * 0.15 for k, v in NOV2.items()}), 20, 100, layout=LAYOUT)
     assert ev["1.1.4"]["status"] == LOW
-    assert ev["1.1.1"]["status"] == SKIP
+    assert ev["1.1.1"]["status"] == ALIVE
 
 
 def test_layout_parsing():

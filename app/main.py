@@ -600,6 +600,8 @@ def panel_view(day: str | None = None) -> dict[str, Any]:
     refs = panels.peer_reference(rows) if rows and not final else {}
     for r in rows:
         r.update(ev.get(r["serial"], {}))
+        if r.get("status") == panels.ALIVE:
+            r["status"] = panels.SKIP  # voor het scherm: een donkere dag blijft een donkere dag
         if refs and r["serial"] not in alerts and refs[r["serial"]][0] < config.panel_daytime_min_wh:
             r.update(status="pending", deviation=None, reason=None)
         r["name"] = panels.display_name(r["name"] or r["serial"])
