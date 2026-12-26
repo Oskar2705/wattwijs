@@ -245,14 +245,23 @@ async def run_check(day: str, send_mail: bool = True) -> list[str]:
     per_day = {d: evaluate_stored_day(d) for d in days}
     rows_today = {r["serial"]: r for r in db.panel_day(days[0])}
     open_alerts = {a["serial"]: a for a in db.open_alerts()}
+    # Vervangen optimizer: de melding hoort bij het oude serienummer, dat niet meer meldt. Heeft nu
+    # een ander serienummer dezelfde plek (naam), dan geldt de melding voor die nieuwe optimizer.
+    by_name = {display_name(r["name"] or ""): s for s, r in rows_today.items()}
+    replaced = {}
+    for old, a in open_alerts.items():
+        new = by_name.get(display_name(a["name"] or ""))
+        if old not in rows_today and new and new not in open_alerts:
+            replaced[new] = a
     messages: list[str] = []
 
     for serial, row in rows_today.items():
+        alert = open_alerts.get(serial) or replaced.get(serial)
         statuses = [per_day[d].get(serial, {}).get("status", SKIP) for d in days]
-        dead_alert = serial in open_alerts and is_dead_alert(open_alerts[serial])
+        dead_alert = alert is not None and is_dead_alert(alert)
         problem, recovered = streak(statuses, config.panel_consecutive_days, dead_alert)
         latest = per_day[days[0]].get(serial, {})
-        if problem and serial not in open_alerts:
+        if problem and alert is None:
             history = []
             for d in days[: config.panel_consecutive_days + 3]:
                 r = next((x for x in db.panel_day(d) if x["serial"] == serial), None)
@@ -300,14 +309,18 @@ async def run_check(day: str, send_mail: bool = True) -> list[str]:
                  else latest.get("deviation"), status),
             )
             messages.append(subject)
-        elif recovered and serial in open_alerts:
-            db.x("UPDATE panel_alert SET closed_day=? WHERE id=?", (days[0], open_alerts[serial]["id"]))
+        elif recovered and alert is not None:
+            db.x("UPDATE panel_alert SET closed_day=? WHERE id=?", (days[0], alert["id"]))
             subject = f"Zonnepaneel {display_name(row['name'])} werkt weer normaal"
+            swapped = alert["serial"] != serial
+            if swapped:
+                log.info("Melding %s gesloten: optimizer %s vervangen door %s", alert["name"], alert["serial"], serial)
             if send_mail:
                 from . import push
 
-                await push.broadcast("panels", f"✅ {subject}", "De melding is gesloten.", url="/#panelen",
-                                     tag=f"panel-{serial}")
+                await push.broadcast("panels", f"✅ {subject}",
+                                     ("Er zit een nieuwe optimizer op en die doet het. " if swapped else "")
+                                     + "De melding is gesloten.", url="/#panelen", tag=f"panel-{alert['serial']}")
             if send_mail and config.panel_recovery_mail:
                 await mailer.send(
                     config.split(config.alert_to),

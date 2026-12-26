@@ -345,3 +345,30 @@ def test_usage_split_is_whole_clause():
     assert usage_split(21500, 16100, 1100) == ", waarvan 16,1 kWh (75%) voor de warmtepomp en zo'n 1,1 kWh voor de airco's"
     assert usage_split(5000, 0, 300) == ", waarvan zo'n 0,3 kWh voor de airco's"
     assert usage_split(8000, 0, 0) == ""
+
+
+def test_alert_follows_replaced_optimizer():
+    """Installateur vervangt de optimizer: nieuw serienummer, zelfde plek. De oude melding moet sluiten."""
+    from app import panels as P
+    from app.db import get_db
+
+    db = get_db()
+    names = {f"R{i}": {"name": f"3.1.{i}", "group": "S3", "order": str(i)} for i in range(5)}
+
+    def day(d, wh, panels, broken=None):
+        e = {s: wh for s in panels}
+        if broken:
+            e[broken] = 0.0
+        db.save_panel_day(d, panels, e, final=True)
+
+    day("2028-11-01", 400.0, names, "R3")
+    day("2028-11-02", 400.0, names, "R3")
+    assert asyncio.run(P.run_check("2028-11-02")) == ["Zonnepaneel 3.1.3 levert (bijna) niets meer op"]
+    # nieuwe optimizer, eerst onder een tijdelijke naam, daarna op de plek van de oude
+    tmp = {k: v for k, v in names.items() if k != "R3"} | {"NEW": {"name": "3.1.9", "group": "S3", "order": "9"}}
+    day("2028-12-20", 90.0, tmp)
+    assert asyncio.run(P.run_check("2028-12-20")) == []
+    new = {k: v for k, v in names.items() if k != "R3"} | {"NEW": {"name": "3.1.3", "group": "S3", "order": "3"}}
+    day("2028-12-24", 90.0, new)
+    assert asyncio.run(P.run_check("2028-12-24")) == ["Zonnepaneel 3.1.3 werkt weer normaal"]
+    assert not [a for a in db.open_alerts() if a["name"] == "3.1.3"]
