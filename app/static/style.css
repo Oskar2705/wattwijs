@@ -15,7 +15,7 @@
   --surface: #FFFFFF;
   --ink: #1D2A2E;
   --ink-2: #4E5E63;
-  --ink-3: #6E7C80;
+  --ink-3: #5A686C;
   --rule: #D3DBD7;
   --grid-line: #E6EBE8;
   --accent: #23515C;          /* knoppen, focus */
@@ -331,6 +331,7 @@ tfoot td { font-weight: 700; border-top: 2px solid var(--rule); }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--c) 0 5px, transparent 5px 8px); }
 .tabs.five a { padding: .45rem .8rem; }
 @media (max-width: 520px) { .tabs.five a { padding: .45rem .45rem; font-size: .8rem; } }
+@media (max-width: 350px) { .tabs { gap: 0; } .tabs.five a { padding: .45rem .38rem; font-size: .76rem; } }  /* iPhone met vergrote weergave */
 
 .ac-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem 1rem; }
 .ac-units { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1.2rem; margin-top: .4rem; }

@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from .daylight import is_dark
+
 # Hoe lang een waarde geldig blijft zonder nieuwe meting (seconden).
 MAX_AGE = {
     "grid": 60,
@@ -96,6 +98,8 @@ class LiveState:
         pv_batt = self.battery.get("pv_w", now) or 0.0
         soc = self.battery.get("soc", now)
         se = self.solar.get("power_w", now)
+        if se is None and self.solar.configured and is_dark(now):
+            se = 0.0  # de omvormer slaapt: geen antwoord betekent dan geen opwek, geen storing
         hp = self.heatpump.get("power_w", now)
         ac = self.aircon.get("power_w", now)
 

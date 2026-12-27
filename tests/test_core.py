@@ -62,7 +62,8 @@ def test_house_energy_balance():
     assert snap["solar_w"] == 2000
 
 
-def test_house_unknown_when_solar_missing():
+def test_house_unknown_when_solar_missing(monkeypatch):
+    monkeypatch.setattr("app.state.is_dark", lambda ts: False)
     s = LiveState()
     s.solar.configured = True
     s.battery.update(**parse_energy_parameter(SAMPLE))

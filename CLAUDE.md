@@ -5,6 +5,7 @@ Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS
 ## Layout
 - `app/integrations/` – one file per device brand, registered with `@register(role, key, ...)`. Roles: grid, battery, solar, heatpump, aircon, heating (live `run(src)` loops) and panels, prices (providers). Template: `_template.py`. Selection: `<ROLE>_INTEGRATION`, otherwise inferred from legacy env vars in `integrations.selected()`.
 - `app/state.py` – live snapshot; house = grid + solar + battery AC output.
+- `app/daylight.py` – is it dark? A silent inverter at night counts as 0 W, not as an outage.
 - `app/panels.py` – per-panel check (compare with neighbours in the same row of `PANEL_LAYOUT`).
 - `app/prices.py`, `app/notifier.py`, `app/push.py`, `app/exportwatch.py` – prices/costs, push messages, Web Push, export push.
 - `app/apns.py` – push to the iOS app through Apple (APNs); the web app uses Web Push. Both share the subscription table and per-type settings in `app/push.py`.

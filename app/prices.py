@@ -43,7 +43,10 @@ def windows(rows: list[dict[str, Any]], pred) -> list[dict[str, Any]]:
             else:
                 out.append({"start": r["ts"], "end": r["ts"] + QUARTER, "rows": [r]})
     for w in out:
-        w["min_export"] = round(min(x["export"] for x in w.pop("rows")), 4)
+        rs = w.pop("rows")
+        w["min_export"] = round(min(x["export"] for x in rs), 4)
+        # Pas als ook de prijs mét belasting onder nul is, krijg je echt geld toe voor verbruik.
+        w["use_pays"] = all((x.get("all_in") or 0) < 0 for x in rs)
     return out
 
 
@@ -120,6 +123,10 @@ async def _negative_mail(day: date) -> None:
     db.set_kv(key, "1")
     if not neg or not config.price_negative_mail:
         return
+    if config.contract_start and day.isoformat() < config.contract_start:
+        return  # nog het oude contract: dan merk je niets van een negatieve prijs
+    use = ("Stroom gebruiken levert dan geld op en terugleveren kost geld." if all(w["use_pays"] for w in neg)
+           else "Stroom is dan extra goedkoop en terugleveren kost geld.")
     fmt = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%H:%M")  # noqa: E731
     lines = [f"  {fmt(w['start'])} - {fmt(w['end'])} (terugleveren kost tot {abs(w['min_export']) * 100:.1f} cent per kWh)" for w in neg]
     from . import push
@@ -127,7 +134,7 @@ async def _negative_mail(day: date) -> None:
     await push.broadcast(
         "negative",
         f"💸 Morgen negatieve stroomprijs ({fmt(neg[0]['start'])}–{fmt(neg[-1]['end'])})",
-        "Stroom gebruiken levert dan geld op en terugleveren kost geld. Een goed moment voor de wasmachine, "
+        f"{use} Een goed moment voor de wasmachine, "
         "droger of vaatwasser.",
         url="/#nu",
         tag="negative",
@@ -136,7 +143,7 @@ async def _negative_mail(day: date) -> None:
         config.split(config.alert_to),
         f"Morgen negatieve stroomprijs ({fmt(neg[0]['start'])} - {fmt(neg[-1]['end'])})",
         "Morgen is de stroomprijs op deze momenten negatief:\n" + "\n".join(lines) + "\n\n"
-        "Terugleveren kost dan geld en stroom gebruiken levert juist iets op. Een goed moment voor de "
+        f"{use} Een goed moment voor de "
         "wasmachine, droger of vaatwasser. Zorg dat de batterij dan ruimte heeft om te laden."
         + mailer.footer(),
     )

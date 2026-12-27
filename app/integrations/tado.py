@@ -343,12 +343,35 @@ class TadoClient:
 # ---------------- de koppeling ----------------
 
 
+def keep_schedule(new: list[dict[str, Any]], old: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Onthoudt per kamer wat het schema nu vraagt. tado geeft dat niet door zolang een handmatige
+    temperatuur geldt, en na 'terug naar schema' willen we niet nog een aanvraag doen."""
+    before = {str(r["id"]): r.get("schedule_now") for r in old}
+    out = []
+    for r in new:
+        if r.get("mode") == "schedule":
+            now = {"on": r.get("on"), "target": r.get("target"), "until": r.get("next_change_at")}
+        else:
+            now = before.get(str(r["id"]))
+        out.append({**r, "schedule_now": now})
+    return out
+
+
+def scheduled(room: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    """{"on", "target"} volgens het schema van dit moment, of {} als dat niet bekend is."""
+    now = time.time() if now is None else now
+    s = room.get("schedule_now") or {}
+    if s and (s.get("until") is None or now < s["until"]):
+        return {"on": s["on"], "target": s["target"]}
+    return {}
+
+
 def apply_change(room: dict[str, Any], changes: dict[str, Any], termination: str) -> dict[str, Any]:
     """Past de kaart alvast aan na een geslaagde opdracht (scheelt een aanvraag bij tado)."""
     r = dict(room)
     mode = changes.get("mode")
     if mode == "schedule":
-        r.update(mode="schedule", manual_until=None, manual_type=None, pending=True)
+        r.update(mode="schedule", manual_until=None, manual_type=None, pending=True, **scheduled(room))
     elif mode == "off":
         r.update(on=False, target=None, mode="manual", manual_type=TERMINATIONS.get(termination), pending=True)
     elif changes.get("target") is not None:
@@ -481,7 +504,7 @@ async def run(src: Source) -> None:
                 client.reload()  # misschien elders gekoppeld
             if client.linked:
                 try:
-                    rooms = await client.rooms()
+                    rooms = keep_schedule(await client.rooms(), rooms)
                     publish(src, rooms, client, login)
                     if client.remaining is not None and client.remaining < 10:
                         delay = max(delay, client.refill_in or 3600)  # bewaar de rest voor bediening
@@ -493,8 +516,8 @@ async def run(src: Source) -> None:
                     rooms = []
                     publish(src, rooms, client, login, str(exc))
                 except Exception as exc:  # noqa: BLE001
-                    msg = f"{type(exc).__name__}: {exc}"
-                    log.warning("tado: %s", msg)
+                    log.warning("tado: %s: %s", type(exc).__name__, exc)
+                    msg = str(exc) if isinstance(exc, TadoError) else "geen verbinding; de stand hieronder kan wat ouder zijn"
                     publish(src, rooms, client, login, msg)
                     delay = min(delay, 300)
             else:

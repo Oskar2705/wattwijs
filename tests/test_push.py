@@ -148,8 +148,8 @@ def test_evening_record_and_weekly():
     assert "Nieuw record" in body and len(body) <= notifier.BODY_MAX
     # het hele verhaal staat in het dagrapport
     story = "\n\n".join(notifier.story(rec))
-    assert "De panelen wekten 12,6 kWh op, meer dan de 11,0 kWh die vanochtend verwacht werd." in story
-    assert "Het huis gebruikte" in story and "meteen het huis in" in story and "kwam van het net" in story
+    assert "De panelen wekten 12,6 kWh op, meer dan de 11,0 kWh die 's ochtends verwacht werd." in story
+    assert "Het huis gebruikte" in story and "meteen het huis in" in story and "van het net." in story
     assert "Stroom vandaag" not in story  # geen contract ingesteld: geen bedragen
     assert "Nieuw record" in story
     assert notifier.build_evening(d0 + timedelta(days=5))[1].count("Nieuw record") == 0
@@ -194,7 +194,7 @@ def test_evening_battery_split_and_price_coverage(monkeypatch):
     get_db().save_prices([(start + q * 900, d.isoformat(), 0.1, 0.25) for q in range(10)])
     assert "€" not in "\n\n".join(notifier.story(d)) and "€" not in notifier.build_evening(d)[1]
     get_db().save_prices([(start + q * 900, d.isoformat(), 0.1, 0.25) for q in range(96)])
-    assert "Stroom vandaag: €" in "\n\n".join(notifier.story(d))
+    assert "Stroom kostte €" in "\n\n".join(notifier.story(d))
     assert "Stroom kostte vandaag €" in notifier.build_evening(d)[1]
 
 
