@@ -23,6 +23,8 @@ from . import register
 
 log = logging.getLogger(__name__)
 _DECODER = json.JSONDecoder()
+# Kort: na een herstart neemt de batterij soms maar een halve minuut een nieuwe verbinding aan.
+MAX_BACKOFF_S = 10.0
 
 
 class AeccClient:
@@ -161,4 +163,4 @@ async def run(src: Source) -> None:
             src.error(msg)
             await client.close()
             await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 60)
+            backoff = min(backoff * 2, MAX_BACKOFF_S)

@@ -77,6 +77,10 @@ struct LiveWidgetView: View {
                 Spacer(minLength: 2)
                 row("house.fill", .widgetHouse, "Huis", Fmt.power(s.houseW))
                 Spacer(minLength: 2)
+                if s.hasBattery == true {
+                    batteryRow(s)
+                    Spacer(minLength: 2)
+                }
                 row("eurosign.circle", .primary, "Stroom", Fmt.cents(s.priceNow))
                 Spacer(minLength: 2)
                 row("thermometer.medium", .primary, "Kamer", Fmt.temp(s.roomTemp))
@@ -136,9 +140,21 @@ struct LiveWidgetView: View {
         .accessibilityHidden(true)
     }
 
-    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String) -> some View {
+    /// Alleen als er een batterij is aangesloten: hoe vol hij is, met een bliksem terwijl hij laadt.
+    private func batteryRow(_ s: LiveSnapshot) -> some View {
+        let charging = (s.batteryW ?? 0) > 25  // zelfde grens als in de webapp
+        let step = Int(((s.batterySoc ?? 0) / 25).rounded()) * 25
+        return row(charging ? "bolt.fill" : "battery.\(min(max(step, 0), 100))", .widgetBattery, "Batterij",
+                   Fmt.percent(s.batterySoc), upright: !charging)
+            .accessibilityLabel(Text("Batterij \(Fmt.percent(s.batterySoc)) vol\(charging ? ", laadt" : "")"))
+    }
+
+    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String,
+                     upright: Bool = false) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 17)
+            // Een liggende batterij is breder dan de andere tekens; rechtop past hij, net als in de webapp.
+            Image(systemName: icon).foregroundStyle(color)
+                .rotationEffect(.degrees(upright ? -90 : 0)).frame(width: 17, height: 17)
             Text(label).foregroundStyle(.secondary)
             Spacer(minLength: 2)
             Text(value).bold().monospacedDigit()
@@ -198,7 +214,7 @@ extension UIColor {
     }
 }
 
-/// Zelfde kleuren als in de webapp (--sun en --house in style.css).
+/// Zelfde kleuren als in de webapp (--sun, --house en --batt in style.css).
 extension Color {
     static let widgetSun = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(red: 0xC0 / 255, green: 0x84 / 255, blue: 0, alpha: 1)
@@ -206,4 +222,7 @@ extension Color {
     static let widgetHouse = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(red: 0x86 / 255, green: 0x70 / 255, blue: 0xDE / 255, alpha: 1)
         : UIColor(red: 0x6A / 255, green: 0x4F / 255, blue: 0xC8 / 255, alpha: 1) })
+    static let widgetBattery = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0x2F / 255, green: 0x9A / 255, blue: 0x6B / 255, alpha: 1)
+        : UIColor(red: 0x2E / 255, green: 0x8B / 255, blue: 0x62 / 255, alpha: 1) })
 }

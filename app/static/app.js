@@ -249,6 +249,13 @@ function setFlow(id, watts, reverse) {
   }
 }
 
+// Waar de batterij mee laadt. Komt het van allebei, of weten we het niet, dan staat er niets.
+function chargeSource(n) {
+  if (n.grid_w == null || n.solar_w == null || n.house_w == null) return "";
+  const spare = n.solar_w - n.house_w;
+  return spare <= 25 ? " van het net" : n.grid_w <= 25 ? " zonnestroom" : "";
+}
+
 function renderLive(d) {
   live = d;
   const n = d.now;
@@ -297,7 +304,7 @@ function renderLive(d) {
   if (n.solar_w == null) li(COLORS.sun, "Geen gegevens van de zonnepanelen.");
   else if (n.solar_w < 15) li(COLORS.sun, "De zonnepanelen leveren nu niets.");
   else li(COLORS.sun, `De zon levert <strong>${fmtW(n.solar_w)}</strong>.`);
-  if (n.house_w == null) li(COLORS.house, "Het verbruik van het huis is nu onbekend.");
+  if (n.house_w == null) li(COLORS.house, `Het verbruik van het huis is nu onbekend${n.battery_configured && n.battery_w == null ? ", omdat de batterij niet antwoordt" : ""}.`);
   else {
     const parts = [];
     if (n.heatpump_w > 30) parts.push(`de warmtepomp <strong>${fmtW(n.heatpump_w)}</strong>`);
@@ -314,8 +321,8 @@ function renderLive(d) {
   }
   if (!n.battery_configured) { /* batterij niet in gebruik */ }
   else if (n.battery_w == null) li(COLORS.batt, "Geen gegevens van de thuisbatterij.");
-  else if (n.battery_w > 25) li(COLORS.batt, `De batterij laadt op met <strong>${fmtW(n.battery_w)}</strong> en is <strong>${pct(n.soc)}</strong> vol.`);
-  else if (n.battery_w < -25) li(COLORS.batt, `De batterij levert <strong>${fmtW(n.battery_w)}</strong> aan het huis en is nog <strong>${pct(n.soc)}</strong> vol.`);
+  else if (n.battery_w > 25) li(COLORS.batt, `De batterij laadt op met <strong>${fmtW(n.battery_w)}</strong>${chargeSource(n)} en is <strong>${pct(n.soc)}</strong> vol.`);
+  else if (n.battery_w < -25) li(COLORS.batt, `De batterij levert <strong>${fmtW(n.battery_w)}</strong>${n.grid_w < -25 ? "" : " aan het huis"} en is nog <strong>${pct(n.soc)}</strong> vol.`);
   else li(COLORS.batt, `De batterij staat stil en is <strong>${pct(n.soc)}</strong> vol.`);
   if (n.grid_w == null) li(COLORS.grid, "Geen gegevens van de slimme meter.");
   else if (n.grid_w > 25) li(COLORS.grid, `Je neemt <strong>${fmtW(n.grid_w)}</strong> af van het net.`);
@@ -324,7 +331,7 @@ function renderLive(d) {
   const pn = d.price && d.price.now;
   if (pn) {
     const lvl = pn.level ? `, ${pn.level} voor vandaag` : "";
-    li("var(--ink)", `Stroom kost nu <strong>${cent(pn.all_in)}</strong> per kWh${lvl}. Terugleveren levert <strong>${cent(pn.export)}</strong> op.`);
+    li("var(--ink)", `Stroom kost nu <strong>${cent(pn.all_in)}</strong> per kWh${lvl}. ${pn.export < 0 ? `Terugleveren kost <strong>${cent(-pn.export)}</strong>.` : `Terugleveren levert <strong>${cent(pn.export)}</strong> op.`}`);
   }
   $("#story").innerHTML = s.join("");
   renderPriceTips(d.price, d.price_error);
@@ -618,7 +625,7 @@ function drawPrices() {
     hl.setAttribute("x", sx(r.ts) - 0.5); hl.setAttribute("visibility", "visible");
     showTip(`<b>${dayWord(r.ts)} ${clock(r.ts)} – ${clock(r.ts + 900)}</b>` +
       tipRow("var(--grid)", "Afname kost", cent(r.all_in)) +
-      tipRow("var(--sun)", "Terugleveren levert", cent(r.export)), ev.clientX, ev.clientY);
+      tipRow("var(--sun)", r.export < 0 ? "Terugleveren kost" : "Terugleveren levert", cent(Math.abs(r.export))), ev.clientX, ev.clientY);
   };
   hit.addEventListener("pointermove", move);
   hit.addEventListener("pointerdown", move);
@@ -1849,6 +1856,7 @@ async function loadReport(day) {
     tile("Warmtepomp", COLORS.hp, kwh(t.heatpump_wh)),
     tile("Van het net", COLORS.grid, kwh(t.import_wh)),
     tile("Teruggeleverd", COLORS.grid, kwh(t.export_wh)),
+    ...(t.charge_wh + t.discharge_wh >= 50 ? [tile("Uit de batterij", COLORS.batt, kwh(t.discharge_wh), `geladen ${fmtKwh(t.charge_wh)}`)] : []),
     ...(d.money && t.net_cost != null ? [tile("Kosten", "", eur(t.net_cost), "afname min teruglevering")] : []),
   ].join("");
   $("#repTiles").hidden = !t;

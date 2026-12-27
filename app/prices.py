@@ -19,6 +19,7 @@ import aiohttp
 from . import mailer
 from .config import config
 from .db import get_db
+from .state import state
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +161,8 @@ async def _negative_mail(day: date) -> None:
         f"Morgen negatieve stroomprijs ({fmt(neg[0]['start'])} - {fmt(neg[-1]['end'])})",
         "Morgen is de stroomprijs op deze momenten negatief:\n" + "\n".join(lines) + "\n\n"
         f"{use} Een goed moment voor de "
-        "wasmachine, droger of vaatwasser. Zorg dat de batterij dan ruimte heeft om te laden."
+        "wasmachine, droger of vaatwasser."
+        + (" Zorg dat de batterij dan ruimte heeft om te laden." if state.battery.configured else "")
         + mailer.footer(),
     )
 

@@ -76,6 +76,8 @@ De app moet de batterij, de P1-dongle en eventueel de omvormer **op het lokale n
 
 1. Geef de batterij een vast IP-adres en controleer dat poort 8080 open staat: `nc -vz <ip> 8080`.
 2. De batterij accepteert maar **één** lokale verbinding tegelijk. Praat de Home Assistant-integratie `aecc_battery` er ook mee, zet er dan één uit.
+3. Zoek de batterij en controleer of laadniveau en tekens kloppen: `docker compose exec wattwijs python -m app.checkbattery`. De opdracht leest alleen. Is `BATTERY_HOST` nog leeg, dan zoekt hij in het netwerk van `P1_HOST` en geeft hij het adres.
+4. Blijft het antwoord uit terwijl de batterij aan staat, zet hem dan uit en weer aan. Sommige batterijen nemen alleen in de eerste halve minuut na een herstart een nieuwe verbinding aan; de app probeert het daarom elke paar seconden opnieuw.
 
 **SolarEdge**
 
@@ -133,7 +135,7 @@ Overdag worden de tegels elke `PANEL_REFRESH_MINUTES` (15) minuten ververst, en 
 
 - De kwartierprijzen worden opgehaald voor vandaag en, vanaf ongeveer 13:00, voor morgen. Elke 3 uur worden ze ververst.
 - **Kosten** worden per minuut berekend: afname × de all-in prijs van dat kwartier, en teruglevering × de terugleverprijs. De terugleverprijs is `marktprijs × EXPORT_MULTIPLIER + EXPORT_FEE_EUR`. De vergoeding staat in je contract.
-- **Batterij leverde op** is een schatting: ontladen stroom tegen de afnameprijs, min het laden tegen de afnameprijs (uit het net) of de terugleverprijs (uit zonne-overschot). Kijk naar dit getal over een maand, niet over één dag.
+- **Batterij leverde op** is een schatting: per minuut wat de stroom zonder batterij had gekost, min wat hij nu kostte. Kijk naar dit getal over een maand, niet over één dag.
 - De bedragen zijn alleen variabele kosten. Vaste leveringskosten, netbeheerkosten en de jaarlijkse vermindering energiebelasting zitten er niet in.
 - Bedragen vóór `CONTRACT_START` zijn een indicatie.
 - Wil je de prijzen per onderdeel vergelijken met de app van je leverancier, gebruik dan `docker compose exec wattwijs python -m app.checkprices [JJJJ-MM-DD]`.
@@ -172,7 +174,7 @@ Pushmeldingen hebben **https** nodig. Het makkelijkst is `tailscale serve --bg -
 | Ochtend | `PUSH_MORNING_TIME`: met `LATITUDE`/`LONGITUDE` de verwachte zonuren en opwek van vandaag, tussen welke uren de zon schijnt en het blok met het grootste overschot (zie hieronder); vanaf `CONTRACT_START` ook het goedkoopste blok van `PUSH_BLOCK_HOURS` uur binnen `PUSH_BLOCK_WINDOW`, het duurste moment, negatieve prijzen, en een paneel dat nog stuk is |
 | Zonnepaneel | direct na de avondcontrole, als een paneel kapot gaat of weer werkt |
 | Negatieve prijs | rond 13:00, als morgen de prijs negatief wordt |
-| Teruglevering | vanaf `CONTRACT_START`: het huis levert al `PUSH_EXPORT_MINUTES` minuten meer dan `PUSH_EXPORT_W` terug (en de batterij is vol). In het stookseizoen met de tip om de verwarming een graad hoger te zetten, en een herinnering om `PUSH_HEAT_BACK_TIME` |
+| Teruglevering | vanaf `CONTRACT_START`: het huis levert al `PUSH_EXPORT_MINUTES` minuten meer dan `PUSH_EXPORT_W` terug, omdat de batterij vol is of niet alles opvangt. In het stookseizoen met de tip om de verwarming een graad hoger te zetten, en een herinnering om `PUSH_HEAT_BACK_TIME` |
 | Avondoverzicht | `PUSH_EVENING_TIME` (standaard 21:00), als kort verhaal: de opwek van vandaag (tegenover de verwachting van de ochtend), het verbruik met de warmtepomp en airco's, waar de zonnestroom heen ging (huis, batterij, net), vanaf `CONTRACT_START` de kosten, en een opwekrecord of mijlpaal als die er is |
 | Weekoverzicht | zondag om `PUSH_WEEKLY_TIME` |
 | Technisch | een apparaat geeft al `OFFLINE_ALERT_MINUTES` minuten niets door (staat standaard uit) |

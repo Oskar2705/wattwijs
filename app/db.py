@@ -202,11 +202,14 @@ class DB:
     # exp = terugleverprijs = marktprijs x vermenigvuldiger + vaste vergoeding.
     def _costs(self) -> str:
         exp = "(p.market * :mult + :fee)"
+        # Zonder batterij was dit van het net gekomen (+) of ernaar toe gegaan (-). Wat de batterij opleverde
+        # is het verschil in kosten; zo telt ontladen naar het net mee tegen de terugleverprijs.
+        alone = "m.import_wh - m.export_wh + m.discharge_wh - m.charge_wh"
         return (
             "ROUND(SUM(m.import_wh * p.all_in) / 1000, 4) AS cost_import, "
             f"ROUND(SUM(m.export_wh * {exp}) / 1000, 4) AS revenue_export, "
-            f"ROUND(SUM(m.discharge_wh * p.all_in - MIN(m.charge_wh, m.import_wh) * p.all_in "
-            f"- MAX(m.charge_wh - m.import_wh, 0) * {exp}) / 1000, 4) AS battery_value, "
+            f"ROUND(SUM(MAX({alone}, 0) * p.all_in - MAX(-({alone}), 0) * {exp} "
+            f"- m.import_wh * p.all_in + m.export_wh * {exp}) / 1000, 4) AS battery_value, "
             "COUNT(p.ts) AS priced_minutes, COUNT(*) AS minutes"
         )
 

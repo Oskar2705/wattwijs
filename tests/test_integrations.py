@@ -56,3 +56,13 @@ def test_legacy_settings_still_select_integrations(monkeypatch):
 def test_unknown_integration_gives_helpful_error():
     with pytest.raises(ValueError, match="available: .*smeter"):
         integrations.get("grid", "bestaatniet")
+
+
+def test_demo_without_battery():
+    from datetime import datetime
+
+    from app.integrations.demo import Sim
+
+    v = Sim(battery=False).step(datetime(2026, 12, 1, 12, 0), 60)
+    assert v["batt"] == 0 and v["soc"] is None
+    assert v["grid"] == v["house"] - v["solar"]

@@ -1,7 +1,8 @@
 """Pushbericht als het huis een tijd stroom teruglevert: tijd om iets aan te zetten.
 
 Zinvol vanaf het einde van salderen (CONTRACT_START): teruggeleverde stroom levert dan
-veel minder op dan stroom die je zelf gebruikt. Met een thuisbatterij pas als die vol is.
+veel minder op dan stroom die je zelf gebruikt. Ook met een thuisbatterij: die kan vol zijn, of minder
+aankunnen dan er over is. Alleen als de batterij zelf aan het net levert, is er geen zon over.
 In het stookseizoen komt er een tip bij om de verwarming een graad hoger te zetten
 (het huis houdt die warmte vast voor de dure avond), en later een herinnering om hem
 weer terug te zetten.
@@ -17,6 +18,7 @@ from typing import Any
 from .config import config
 
 BATTERY_FULL_PCT = 95.0
+BATTERY_IDLE_W = 25.0  # daaronder staat de batterij stil
 HEATING_BELOW_C = 14.0
 
 
@@ -30,7 +32,8 @@ class ExportWatcher:
     since: float | None = None
     last_sent: float | None = None
 
-    def update(self, now: float, grid_w: float | None, battery_configured: bool, soc: float | None) -> float | None:
+    def update(self, now: float, grid_w: float | None, battery_configured: bool, soc: float | None,
+               battery_w: float | None = None) -> float | None:
         """Geeft het aantal minuten terug als er nu een bericht uit moet, anders None."""
         exporting = grid_w is not None and grid_w <= -self.min_w
         # Kleine dip (wolk, waterkoker) breekt de reeks niet meteen af: pas onder de helft.
@@ -42,8 +45,8 @@ class ExportWatcher:
             self.since = None
         if self.since is None:
             return None
-        if battery_configured and (soc is None or soc < BATTERY_FULL_PCT):
-            return None  # de batterij vangt het overschot nog op (of we weten het niet)
+        if battery_configured and (soc is None or (battery_w or 0.0) < -BATTERY_IDLE_W):
+            return None  # de batterij levert zelf aan het net (of we weten het niet)
         if self.last_sent is not None and now - self.last_sent < self.cooldown_h * 3600:
             return None
         mins = (now - self.since) / 60
@@ -69,9 +72,11 @@ def _kw(w: float) -> str:
     return f"{abs(w) / 1000:.1f}".replace(".", ",") + " kW"
 
 
-def build_message(grid_w: float, minutes: float, export_price: float | None, battery_full: bool,
+def build_message(grid_w: float, minutes: float, export_price: float | None, battery_full: bool | None,
                   heating_tip: bool, heat_back_time: str) -> tuple[str, str]:
-    lead = "De batterij is vol en je levert" if battery_full else "Je levert"
+    """`battery_full`: None = geen batterij, False = hij vangt niet alles op (bijvoorbeeld door zijn vermogen)."""
+    lead = ("Je levert" if battery_full is None else "De batterij is vol en je levert" if battery_full
+            else "De batterij vangt niet alles op: je levert")
     mins = int(round(minutes))
     if export_price is not None and export_price < 0:
         title = "⚡ Terugleveren kost nu geld"
@@ -110,6 +115,12 @@ def local_now() -> datetime:
     return datetime.now(config.tz)
 
 
-def snapshot_inputs(snap: dict[str, Any]) -> tuple[float | None, bool, float | None, float | None]:
-    hp = snap.get("heatpump") or {}
-    return snap.get("grid_w"), bool(snap.get("battery_configured")), snap.get("soc"), hp.get("outdoor_temperature")
+def battery_full(snap: dict[str, Any]) -> bool | None:
+    """None zonder batterij, anders of hij (zo goed als) vol is."""
+    if not snap.get("battery_configured"):
+        return None
+    return (snap.get("soc") or 0.0) >= BATTERY_FULL_PCT
+
+
+def outdoor_temp(snap: dict[str, Any]) -> float | None:
+    return (snap.get("heatpump") or {}).get("outdoor_temperature")

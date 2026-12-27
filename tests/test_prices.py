@@ -53,6 +53,15 @@ def test_costs_join_minutes_with_quarter_prices():
     assert t["priced_minutes"] == 13 and t["minutes"] == 14
 
 
+def test_battery_value_when_it_sells_to_the_grid():
+    ts = int(datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc).timestamp())
+    get_db().save_prices([(ts, "2026-11-13", 0.10, 0.30)])
+    # ontladen 1000 Wh: 400 voor het huis (scheelt afname), 600 naar het net (terugleverprijs)
+    get_db().write_minutes([(ts, "2026-11-13", 13, 0.0, 600.0, 0, 0, 1000.0, 0, 400.0, 0,
+                             None, None, None, None, None, None, None)])
+    assert get_db().totals_for_day("2026-11-13")["battery_value"] == pytest.approx(0.4 * 0.30 + 0.6 * 0.10)
+
+
 def _rows(prices, start=0):
     return [{"ts": start + i * 900, "all_in": p, "export": p - 0.15, "day": "d"} for i, p in enumerate(prices)]
 
