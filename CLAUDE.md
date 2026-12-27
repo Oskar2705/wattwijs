@@ -35,7 +35,7 @@ SwiftUI, iOS 17+, iPhone only. Full setup guide: `ios/README.md`.
   - `POST /api/push/apns`;
   - the `/api/live` fields the widget reads (`Shared/LiveData.swift`).
 - The app and widget send no login, so they don't work with `BASIC_AUTH_USER` set. Protect the server another way, such as Tailscale.
-- Building needs a Mac with Xcode 16+. CI only runs pytest and the Docker build, so say so when a Swift change has not been built.
+- Building needs a Mac with Xcode 26+ (Apple refuses uploads from older versions). CI compiles the app and widget unsigned when `ios/` changes (`.github/workflows/ios.yml`). The manual *TestFlight* workflow (`testflight.yml`, `ios/ci/testflight.py`) builds, signs and uploads on a GitHub Mac, with the App Store Connect key from the repository secrets. Its logs are public: never print settings or full xcodebuild output, and never keep the signed app as an artifact. Push and the widget can only be fully tested on a real iPhone.
 
 ## Roll out
 Never roll out, upload a build or change `.env` unless the user asks.
@@ -48,8 +48,8 @@ Never roll out, upload a build or change `.env` unless the user asks.
 
 **iOS app** (`ios/`): only for changes in `ios/`, or when the current build nears 90 days (TestFlight builds expire).
 1. If the build needs a server change, roll out the server first.
-2. Raise `CURRENT_PROJECT_VERSION` in `project.yml` for every upload, then run `xcodegen`.
-3. On the Mac: Product → Archive → Distribute App → TestFlight.
+2. Merge to `main`, then run the *TestFlight* workflow in GitHub Actions. It numbers the build itself.
+3. Or on a Mac: raise `CURRENT_PROJECT_VERSION` in `project.yml`, run `xcodegen`, then Product → Archive → Distribute App → TestFlight. Use a number above the last workflow build.
 4. Test on the maintainer's own iPhone first: opening the app, a notification, the widget.
 5. Only then give the build to the other testers. This needs two internal TestFlight groups; create the second one **without** "Enable automatic distribution" and add the tested build by hand. With one automatic group, everyone gets an untested build.
 
