@@ -78,6 +78,8 @@ The app has to reach the battery, the P1 dongle and (optionally) the inverter **
 
 1. Give the battery a fixed IP and check that port 8080 is open: `nc -vz <ip> 8080`.
 2. The battery accepts **one** local connection at a time. If the Home Assistant `aecc_battery` integration also talks to it, turn one of them off.
+3. Find the battery and check its level and signs: `docker compose exec wattwijs python -m app.checkbattery`. It only reads. With `BATTERY_HOST` still empty it searches the network of `P1_HOST` and prints the address.
+4. If the battery is on but does not answer, switch it off and on again. Some batteries only accept a new connection in the first half minute after a restart, so the app retries every few seconds.
 
 **SolarEdge**
 
@@ -135,7 +137,7 @@ During the day the tiles are refreshed every `PANEL_REFRESH_MINUTES` (15), and r
 
 - Quarter-hour prices are fetched for today and, from about 13:00, for tomorrow. They are refreshed every 3 hours.
 - **Costs** are calculated per minute: import × the all-in price of that quarter, and export × the feed-in price. The feed-in price is `market price × EXPORT_MULTIPLIER + EXPORT_FEE_EUR`. Take the fee from your contract.
-- **Battery value** is an estimate: discharged energy at the import price, minus charging at either the import price (from the grid) or the feed-in price (from solar surplus). It is meaningful over a month, not over a single day.
+- **Battery value** is an estimate: per minute, what the electricity would have cost without the battery, minus what it did cost. It is meaningful over a month, not over a single day.
 - The amounts are variable costs only. Fixed delivery costs, grid fees and the yearly energy tax reduction are not included.
 - Amounts before `CONTRACT_START` are shown as an indication.
 - To compare the prices component by component with your supplier's app, run `docker compose exec wattwijs python -m app.checkprices [YYYY-MM-DD]`.
@@ -174,7 +176,7 @@ Push needs **HTTPS**. The easiest way is `tailscale serve --bg --https=8443 http
 | Morning | `PUSH_MORNING_TIME`: with `LATITUDE`/`LONGITUDE` the expected sun hours and solar yield for today, between which hours the sun shines, and the block with the largest surplus (see below); from `CONTRACT_START` also the cheapest `PUSH_BLOCK_HOURS`-hour block within `PUSH_BLOCK_WINDOW`, the most expensive moment, negative prices, and a panel that is still broken |
 | Solar panel | right after the evening check, when a panel breaks or recovers |
 | Negative price | around 13:00, when tomorrow has negative prices |
-| Export | from `CONTRACT_START`: the house has exported more than `PUSH_EXPORT_W` for `PUSH_EXPORT_MINUTES` (and the battery is full). In the heating season it suggests turning the heating up a degree, with a reminder at `PUSH_HEAT_BACK_TIME` |
+| Export | from `CONTRACT_START`: the house has exported more than `PUSH_EXPORT_W` for `PUSH_EXPORT_MINUTES`, because the battery is full or cannot take it all. In the heating season it suggests turning the heating up a degree, with a reminder at `PUSH_HEAT_BACK_TIME` |
 | Evening summary | `PUSH_EVENING_TIME` (default 21:00), as a short story: today's yield (against the morning forecast), use including the heat pump and air conditioners, where the solar power went (house, battery, grid), from `CONTRACT_START` the cost, and a production record or milestone when there is one |
 | Weekly summary | Sunday at `PUSH_WEEKLY_TIME` |
 | Technical | a device has been silent for `OFFLINE_ALERT_MINUTES` (off by default) |

@@ -14,7 +14,7 @@ from ..db import CLIMATE_COLS, ENERGY_COLS, HEAT_ENERGY_COLS, POWER_COLS, get_db
 from ..prices import QUARTER
 from ..recorder import MinuteAccumulator
 from ..state import Source, state
-from . import register
+from . import register, selected
 
 PEAK_SOLAR_W = 4200.0
 CAPACITY_WH = 5120.0
@@ -68,8 +68,9 @@ def aircon_history(t: datetime) -> float:
 
 
 class Sim:
-    def __init__(self, live: bool = False) -> None:
+    def __init__(self, live: bool = False, battery: bool = True) -> None:
         self.soc_wh = CAPACITY_WH * 0.45
+        self.battery = battery  # BATTERY_INTEGRATION=none: de demo van een huis zonder batterij
         self.live = live
 
     def step(self, t: datetime, dt: float) -> dict[str, float]:
@@ -79,7 +80,9 @@ class Sim:
         house = house_base(t) + hp + ac + random.uniform(-30, 60)
         surplus = solar - house
         soc_pct = self.soc_wh / CAPACITY_WH * 100
-        if surplus > 50 and soc_pct < 100:
+        if not self.battery:
+            batt = 0.0
+        elif surplus > 50 and soc_pct < 100:
             batt = min(surplus, 2400.0)
         elif surplus < -50 and soc_pct > 10:
             batt = -min(-surplus, 2400.0)
@@ -88,7 +91,7 @@ class Sim:
         self.soc_wh = min(max(self.soc_wh + batt * dt / 3600 * (0.95 if batt > 0 else 1.0), 0), CAPACITY_WH)
         grid = house - solar + batt
         return {"solar": solar, "hp": hp, "ac": ac, "house": house, "batt": batt, "grid": grid,
-                "soc": self.soc_wh / CAPACITY_WH * 100}
+                "soc": self.soc_wh / CAPACITY_WH * 100 if self.battery else None}
 
 
 # ---------------- demo-airco's ----------------
@@ -132,7 +135,7 @@ class DemoAircons:
 
 
 demo_aircons = DemoAircons()
-sim = Sim(live=True)
+sim = Sim(live=True, battery=selected("battery") is not None)
 
 
 def backfill_history(days: int = 45) -> None:
@@ -143,7 +146,7 @@ def backfill_history(days: int = 45) -> None:
     start = int(time.time() // 60) * 60 - days * 86400
     end = int(time.time() // 60) * 60
     rows = []
-    s = Sim(live=False)
+    s = Sim(live=False, battery=sim.battery)
     for ts in range(start, end, 60):
         t = datetime.fromtimestamp(ts, tz)
         v = s.step(t, 60)
@@ -184,9 +187,10 @@ async def run(src: Source) -> None:
         v = sim.step(t, now - last)
         last = now
         state.grid.update(grid_w=v["grid"], power_w=abs(v["grid"]))
-        state.battery.update(
-            grid_w=v["grid"], battery_w=v["batt"], battery_ac_w=-v["batt"], pv_w=0.0, soc=v["soc"]
-        )
+        if sim.battery:
+            state.battery.update(
+                grid_w=v["grid"], battery_w=v["batt"], battery_ac_w=-v["batt"], pv_w=0.0, soc=v["soc"]
+            )
         state.solar.update(power_w=v["solar"])
         state.heatpump.update(
             power_w=v["hp"],

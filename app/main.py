@@ -764,7 +764,7 @@ async def push_test(request: Request) -> dict[str, Any]:
         from . import exportwatch
 
         now_price = ((prices.price_info() or {}).get("now") or {}).get("export")
-        msg = exportwatch.build_message(-1400, 12, now_price, bool(SELECTED.get("battery")), True,
+        msg = exportwatch.build_message(-1400, 12, now_price, True if SELECTED.get("battery") else None, True,
                                         config.push_heat_back_time)
         msg = (msg[0] + " (voorbeeld)", msg[1])
     title, text = msg or ("👋 Het werkt!", f"Je krijgt voortaan meldingen van {config.app_name} op deze telefoon.")

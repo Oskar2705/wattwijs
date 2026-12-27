@@ -129,10 +129,12 @@ def test_morning_message(monkeypatch):
     assert "Tussen 14:00 en 15:00 is de prijs negatief" in body
     # past niet meer op een iPhone: het duurste moment valt als minst belangrijke regel weg
     assert len(body) <= notifier.BODY_MAX and "duurst" not in body
+    get_db().x("DELETE FROM panel_alert WHERE serial='X'")
     title, body = notifier.build_morning(now, {"sun_hours": 4.2, "solar_kwh": 6.3, "block": None})
     assert title == "☀️ Vandaag zo'n 4 uur zon (ongeveer 6,3 kWh)"
-    assert "weinig zonnestroom over" in body
-    get_db().x("DELETE FROM panel_alert WHERE serial='X'")
+    # weinig zon: dan juist wassen als stroom goedkoop is, niet "wanneer het jou uitkomt"
+    assert "weinig zonnestroom over" in body and "wanneer het jou uitkomt" not in body
+    assert "goedkoopst tussen 13:00 en 15:00" in body and len(body) <= notifier.BODY_MAX
 
 
 def test_evening_record_and_weekly():

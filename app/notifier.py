@@ -123,6 +123,10 @@ def build_morning(now: datetime, outlook: dict[str, Any] | None = None) -> tuple
     o = outlook or {}
     sun_h, solar_kwh, sun, win = o.get("sun_hours"), o.get("solar_kwh"), o.get("block"), o.get("sun_window")
 
+    # prijs: pas vanaf het dynamische contract
+    rows = db.prices_between(*_day_bounds(today)) if dynamic else []
+    block = best_block_today(now) if rows else None
+
     # zon
     if sun_h is not None or solar_kwh is not None:
         grey = sun_h is not None and sun_h < 0.75
@@ -139,14 +143,12 @@ def build_morning(now: datetime, outlook: dict[str, Any] | None = None) -> tuple
                          f"Goed moment voor {what}."); prio.append(0)
             if dynamic and state.battery.configured:
                 lines.append("De batterij kan dan ook bijladen met de zon."); prio.append(7)
+        elif solar_kwh is not None and block:
+            lines.append("Er blijft vandaag weinig zonnestroom over."); prio.append(4)
         elif solar_kwh is not None:
             lines.append("Er blijft vandaag weinig zonnestroom over, dus de was kan wanneer het jou uitkomt."); prio.append(0)
 
-    # prijs: pas vanaf het dynamische contract
     if dynamic:
-        s, e = _day_bounds(today)
-        rows = db.prices_between(s, e)
-        block = best_block_today(now) if rows else None
         if block:
             if title == "Goedemorgen":
                 title = f"Vandaag het goedkoopst: {hm(block['start'])}–{hm(block['end'])}"
@@ -156,6 +158,8 @@ def build_morning(now: datetime, outlook: dict[str, Any] | None = None) -> tuple
             else:
                 lines.append(f"Stroom van het net is het goedkoopst tussen {hm(block['start'])} en {hm(block['end'])} "
                              f"({cent(block['avg'])} per kWh)."); prio.append(1)
+                if not sun:  # anders staat het advies al bij de zon
+                    lines.append("Dat is een goed moment voor de was of de vaatwasser."); prio.append(5)
             rest = [r for r in rows if r["ts"] >= int(now.timestamp()) - QUARTER]
             hi = max(rest, key=lambda r: r["all_in"]) if rest else None
             if hi:
@@ -433,17 +437,18 @@ async def check_export(watcher: exportwatch.ExportWatcher, now: datetime) -> Non
     if not exportwatch.active(now.date()):
         return
     snap = state.snapshot()
-    grid, batt_cfg, soc, outdoor = exportwatch.snapshot_inputs(snap)
+    grid, outdoor = snap["grid_w"], exportwatch.outdoor_temp(snap)
     if outdoor is None:  # niet elke warmtepomp geeft de buitentemperatuur door
         outdoor = weather.today_temp()
-    mins = watcher.update(now.timestamp(), grid, batt_cfg, soc)
+    mins = watcher.update(now.timestamp(), grid, snap["battery_configured"], snap["soc"], snap["battery_w"])
     if mins is None or grid is None:
         return
     pi = price_info() or {}
     export_price = (pi.get("now") or {}).get("export")
     tip = exportwatch.heating_season(now.date(), outdoor) and (now.hour, now.minute) < (
         _hhmm(config.push_heat_back_time)[0] - 1, _hhmm(config.push_heat_back_time)[1])
-    title, body = exportwatch.build_message(grid, mins, export_price, batt_cfg, tip, config.push_heat_back_time)
+    title, body = exportwatch.build_message(grid, mins, export_price, exportwatch.battery_full(snap), tip,
+                                             config.push_heat_back_time)
     n = await push.broadcast("export", title, body, url="/#nu", tag="export")
     log.info("Terugleverbericht verstuurd naar %d telefoon(s)", n)
     if tip:

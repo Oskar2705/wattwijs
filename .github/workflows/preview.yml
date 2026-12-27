@@ -9,10 +9,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - run: ios/ci/install-xcodegen.sh
       - name: Bouwen
         run: |
           set -eo pipefail
-          ios/ci/install-xcodegen.sh; mkdir -p shots ios/Preview
+          mkdir -p shots ios/Preview
           sed -e '/^@main/d' -e 's/@Environment(.*) private var family/var family: WidgetFamily = .systemSmall/' ios/Widget/WattwijsWidget.swift > ios/Preview/W.swift
           cat > ios/Preview/P.swift <<'S'
           import SwiftUI
