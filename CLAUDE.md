@@ -43,7 +43,7 @@ Never roll out, upload a build or change `.env` unless the user asks.
 **Web app and server** (`app/`): no app build needed, but every phone gets the change at once. TestFlight does not protect against a mistake here.
 1. `pytest -q`, and check the change with `DEMO=1`.
 2. Merge to `main` once CI is green.
-3. In the checkout on the machine that runs the container: `git pull && docker compose up -d --build` (keeps `.env` and `data/`).
+3. From your own PC, log in over SSH (through Tailscale) on the Raspberry Pi that runs the container: `ssh <user>@<pi>`. The image is built there. In the checkout on the Pi: `git pull && docker compose up -d --build` (keeps `.env` and `data/`).
 4. Check `/healthz`, `docker compose logs`, and the sources in the app's footer.
 
 **iOS app** (`ios/`): only for changes in `ios/`, or when the current build nears 90 days (TestFlight builds expire).
