@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: brew install xcodegen
+      - run: ios/ci/install-xcodegen.sh
       - run: pip install "PyJWT[crypto]"
       - name: Bouwen, ondertekenen en uploaden
         env:
