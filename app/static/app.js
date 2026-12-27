@@ -253,7 +253,7 @@ function setFlow(id, watts, reverse) {
 function chargeSource(n) {
   if (n.grid_w == null || n.solar_w == null || n.house_w == null) return "";
   const spare = n.solar_w - n.house_w;
-  return spare <= 25 ? " met stroom van het net" : n.grid_w <= 25 ? " met zonnestroom" : "";
+  return spare <= 25 ? " van het net" : n.grid_w <= 25 ? " zonnestroom" : "";
 }
 
 function renderLive(d) {
