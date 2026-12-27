@@ -3,7 +3,7 @@
 Een eigen iPhone-app rond de Wattwijs-webapp, met:
 
 - **de hele webapp** in een eigen venster (zonder Safari-balken), dus elke update op de server zit er meteen in;
-- **een widget** voor het beginscherm (klein en middel): zonnepanelen, verbruik, net, warmtepomp, stroomprijs en kamertemperatuur;
+- **een widget** voor het beginscherm (klein en middel): opgewekt en verbruikt vandaag; de middelgrote toont ook zon, huis, stroomprijs en kamertemperatuur van dit moment;
 - **meldingen via Apple (APNs)** in plaats van Web Push; de keuzes per soort melding werken hetzelfde.
 
 Verspreiden gaat via **TestFlight**: je hoeft de app niet in de App Store te zetten, en met automatische updates aan
