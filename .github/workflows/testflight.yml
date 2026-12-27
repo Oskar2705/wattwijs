@@ -8,6 +8,10 @@ on:
         description: Uploaden naar TestFlight (uit = alleen bouwen, ondertekenen en nakijken)
         type: boolean
         default: true
+      meer_testers:
+        description: Ook uploaden als meer dan één tester de build meteen krijgt
+        type: boolean
+        default: false
       mac:
         description: Type Mac (beide gratis; kies de andere als de taak lang in de wachtrij staat)
         type: choice
@@ -37,6 +41,7 @@ jobs:
       - name: Bouwen, ondertekenen en uploaden
         env:
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+          ALLOW_MORE_TESTERS: ${{ inputs.meer_testers }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

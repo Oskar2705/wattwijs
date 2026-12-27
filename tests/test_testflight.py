@@ -53,3 +53,27 @@ def test_ontbrekende_secrets_worden_genoemd(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(SystemExit, match="ASC_KEY_P8"):
         testflight.main([])
+
+
+def _groups(*groups):
+    """Nagebootste testgroepen: (automatisch, testers)."""
+    def call(method, path, params=None, body=None):
+        if path == "betaGroups":
+            return {"data": [{"id": str(i), "attributes": {"isInternalGroup": True, "hasAccessToAllBuilds": auto}}
+                             for i, (auto, _) in enumerate(groups)]}
+        return {"data": [{"id": t} for t in groups[int(path.split("/")[1])][1]]}
+    return call
+
+
+def test_alleen_de_eigen_tester_krijgt_een_build_vanzelf():
+    testflight.check_automatic_testers(_groups((True, ["ik"]), (False, ["ander"])), "app")
+
+
+@pytest.mark.parametrize("groups", [
+    [(True, ["ik", "ander"])],                 # samen in één automatische groep
+    [(True, ["ik"]), (True, ["ander"])],       # tweede groep per ongeluk ook automatisch
+    [(False, ["ik"])],                         # niemand krijgt hem vanzelf
+])
+def test_upload_stopt_bij_verkeerde_testgroepen(groups):
+    with pytest.raises(SystemExit):
+        testflight.check_automatic_testers(_groups(*groups), "app")
