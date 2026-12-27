@@ -40,7 +40,7 @@ All power values are in watts. `None` means unknown.
 
 ### Rules
 
-- **Read only.** An integration must never change a setting on a device. The exceptions are the `aircon` and `heating` roles: they may set `src.control` to an async `control(id, changes)` that is only called when a user presses a button (and `aircon` must respect `AIRCO_CONTROL=0`).
+- **Read only.** An integration must never change a setting on a device. The exceptions are the `aircon` and `heating` roles: they may set `src.control` to an async `control(id, changes)` that is only called when a user presses a button (and `aircon` must respect `AIRCO_CONTROL=0`). The `battery` role may set `src.control` too; `app/batterycontrol.py` calls it with `{"mode": "auto" | "hold" | "charge", "power_w", "until", "clear"}`, only with `BATTERY_CONTROL=1`. A charge command must stop by itself at `until`.
 - **Never crash the loop.** Catch exceptions, call `src.error(message)`, wait, and try again. The footer of the app shows the last error, and the watchdog sends an alert when a source stays silent.
 - **No secrets in code or logs.** Read them from environment variables.
 - **Keep parsing separate from I/O.** A pure `parse(raw) -> dict` function can be tested without the device.

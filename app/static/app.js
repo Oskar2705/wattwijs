@@ -632,6 +632,78 @@ function drawPrices() {
   hit.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "mouse") return; hl.setAttribute("visibility", "hidden"); hideTip(); });
 }
 
+/* ================= slim laden van de batterij ================= */
+const BATT = {
+  auto: { label: "Regelt zichzelf", color: "var(--batt)" },
+  charge: { label: "Laadt van het net", color: "var(--grid)" },
+  hold: { label: "Bewaart de stroom", color: "var(--sun)" },
+};
+const battBox = { data: null, busy: false, msg: "" };
+
+async function loadBattery() {
+  if (battBox.busy) return;
+  battBox.data = await getJSON("/api/battery");
+  renderBattery();
+}
+
+function battLine(b) {
+  const [lo, hi] = [nl0.format(b.low * 100), nl0.format(b.high * 100)];
+  const price = lo === hi ? `${lo} cent` : `${lo} tot ${hi} cent`;
+  if (b.action === "charge") return `laden van het net voor ${price}, tot ${pct(b.soc)}`;
+  if (b.action === "hold") return `stroom bewaren, het huis gebruikt het net (${price})`;
+  return `regelt zichzelf, daarna nog ${pct(b.soc)}`;
+}
+
+function renderBattery() {
+  const d = battBox.data, card = $("#battCard");
+  card.hidden = !d || d.mode === "uit";
+  if (card.hidden) return;
+  $("#battTitle").textContent = d.mode === "proef" ? "Slim laden (proef)" : "Slim laden";
+  $("#battHint").textContent = d.mode === "proef" ? "Dit is het plan. De app stuurt de batterij nog niet."
+    : d.on && d.gain > 0 ? `Verwacht voordeel van dit plan: ${eur(d.gain)}` : "";
+  $("#battText").textContent = d.text;
+  const err = battBox.msg || d.error;
+  $("#battError").hidden = !err;
+  $("#battError").textContent = err || "";
+  const btn = $("#battBtn");
+  btn.textContent = battBox.busy ? "Bezig…" : d.on ? "Slim laden uitzetten" : "Slim laden aanzetten";
+  btn.disabled = battBox.busy;
+  btn.hidden = d.mode === "proef";  // er wordt nog niets gestuurd, dus er is niets uit te zetten
+
+  const bl = d.blocks || [];
+  const planned = bl.some((b) => b.action !== "auto");  // zonder ingreep is er niets te tekenen
+  for (const id of ["#battLegend", "#battBar", "#battTicks", "#battPlan"]) $(id).hidden = !planned;
+  if (!planned) return;
+  const x0 = bl[0].start, x1 = bl[bl.length - 1].end;
+  legend($("#battLegend"), Object.values(BATT).map((a) => [a.label, a.color]), true);
+  $("#battBar").innerHTML = bl.map((b) => `<i style="--c:${BATT[b.action].color};flex:${b.end - b.start} 0 0"></i>`).join("");
+  const every = x1 - x0 > 20 * 3600 ? 6 : 3;
+  const ticks = [];
+  for (let t = Math.ceil(x0 / 3600) * 3600; t <= x1; t += 3600) {
+    const pos = (t - x0) / (x1 - x0) * 100;
+    if (new Date(t * 1000).getHours() % every === 0 && pos > 4 && pos < 96) ticks.push(`<span style="left:${pos.toFixed(1)}%">${clock(t)}</span>`);
+  }
+  $("#battTicks").innerHTML = ticks.join("");
+  // De balk toont alles; de lijst alleen wat minstens drie kwartier duurt.
+  $("#battPlan").innerHTML = bl.filter((b) => b.start === x0 || b.end - b.start >= 2700).slice(0, 5).map((b) =>
+    `<li><b>${b.start === x0 ? "nu" : `${dayWord(b.start) === "vandaag" ? "" : `${dayWord(b.start)} `}${clock(b.start)}`} tot ${clock(b.end)}</b><span>${battLine(b)}</span></li>`).join("");
+}
+
+async function toggleBattery() {
+  const on = !battBox.data.on;
+  battBox.busy = true; battBox.msg = "";
+  renderBattery();
+  try {
+    battBox.data = await postJSON("/api/battery", { on });
+  } catch (e) {
+    battBox.msg = `Dat lukte niet: ${e.message}`;
+    battBox.data = await getJSON("/api/battery").catch(() => battBox.data);
+  }
+  battBox.busy = false;
+  renderBattery();
+}
+$("#battBtn").addEventListener("click", toggleBattery);
+
 /* ================= geschiedenis ================= */
 const hist = { mode: "hour", key: localDate(), data: null, curve: null, fire: new Set(), table: false, view: "bars" };
 try { if (localStorage.getItem("histView") === "lines") hist.view = "lines"; } catch { /* privémodus */ }
@@ -1916,7 +1988,7 @@ function route() {
   document.querySelectorAll("a[data-view]").forEach((a) => (a.dataset.view === v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   hideTip();
   if (live) renderLive(live);
-  if (v === "nu") { loadCurve().catch(() => {}); loadPrices().catch(() => {}); }
+  if (v === "nu") { loadCurve().catch(() => {}); loadPrices().catch(() => {}); loadBattery().catch(() => {}); }
   if (v === "geschiedenis") loadHistory().catch(() => {});
   if (v === "panelen") loadPanels().catch(() => {});
   if (v === "klimaat") loadClimate();
@@ -1941,7 +2013,7 @@ initReport();
 route();
 pollLive();
 setInterval(() => { if (!document.hidden) pollLive(); }, 5000);
-setInterval(() => { if (!document.hidden && !$("#view-nu").hidden) { loadCurve().catch(() => {}); loadPrices().catch(() => {}); } }, 60000);
+setInterval(() => { if (!document.hidden && !$("#view-nu").hidden) { loadCurve().catch(() => {}); loadPrices().catch(() => {}); loadBattery().catch(() => {}); } }, 60000);
 // Zonnepanelen-tab open op vandaag: elke minuut verversen (de server haalt hooguit eens per paar minuten nieuwe data)
 setInterval(() => {
   if (document.hidden || $("#view-panelen").hidden || !pan.data) return;
