@@ -12,6 +12,9 @@ struct LiveSnapshot: Codable, Equatable {
     var priceLevel: String?   // "goedkoop", "gemiddeld" of "duur"
     var todaySolarWh: Double?
     var todayHouseWh: Double?
+    var hasBattery: Bool?     // nil in cijfers die een oudere versie van de app heeft bewaard
+    var batterySoc: Double?   // procent
+    var batteryW: Double?     // positief = laadt, negatief = levert aan het huis
     var updated: Date
 
     static let placeholder = LiveSnapshot(
@@ -47,6 +50,9 @@ enum LiveAPI {
             priceLevel: price?["level"] as? String,
             todaySolarWh: num(today["solar_wh"]),
             todayHouseWh: num(today["house_wh"]),
+            hasBattery: now["battery_configured"] as? Bool,
+            batterySoc: num(now["soc"]),
+            batteryW: num(now["battery_w"]),
             updated: Date())
     }
 }
@@ -70,6 +76,11 @@ enum Fmt {
     static func temp(_ t: Double?) -> String {
         guard let t else { return "–" }
         return t.formatted(.number.precision(.fractionLength(1)).locale(nl)) + " °C"
+    }
+
+    static func percent(_ p: Double?) -> String {
+        guard let p else { return "–" }
+        return "\(Int(p.rounded()))%"
     }
 
     static func kwh(_ wh: Double?) -> String {
