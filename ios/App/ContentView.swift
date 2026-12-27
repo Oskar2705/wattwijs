@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var failed = false
     @State private var reloadToken = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -13,7 +14,18 @@ struct ContentView: View {
                     failed = false
                     reloadToken += 1
                 }
+                // Vanzelf opnieuw proberen, bijvoorbeeld als Tailscale net is aangezet. Dit scherm blijft
+                // staan tot het lukt (WebView zet failed dan uit).
+                .task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(10))
+                        if !Task.isCancelled && scenePhase == .active { reloadToken += 1 }
+                    }
+                }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && failed { reloadToken += 1 }
         }
     }
 }

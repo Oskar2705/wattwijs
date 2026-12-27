@@ -92,7 +92,8 @@ struct LiveWidgetView: View {
             VStack(alignment: .leading, spacing: 5) {
                 row("thermometer.medium", "Kamer", Fmt.temp(s.roomTemp))
                 if s.roomTarget != nil { row("target", "Ingesteld", Fmt.temp(s.roomTarget)) }
-                row("eurosign.circle", "Stroom nu", Fmt.cents(s.priceNow) + (s.priceLevel.map { ", \($0)" } ?? ""))
+                row("eurosign.circle", "Stroom nu", Fmt.cents(s.priceNow))
+                if let level = s.priceLevel { row("tag", "Prijs", level) }
                 row("sun.horizon", "Vandaag", Fmt.kwh(s.todaySolarWh))
                 Spacer(minLength: 0)
             }

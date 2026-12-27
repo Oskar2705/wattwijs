@@ -14,7 +14,6 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: $(WATTWIJS_TEAM)
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1"
 targets:
   Wattwijs:
     type: application
@@ -25,6 +24,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Wattwijs
+        TARGETED_DEVICE_FAMILY: "1"   # alleen iPhone; moet per target, anders zet XcodeGen de iPad erbij
         PRODUCT_BUNDLE_IDENTIFIER: $(WATTWIJS_BUNDLE_ID)
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/Wattwijs.entitlements
@@ -40,6 +40,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: WattwijsWidget
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: $(WATTWIJS_BUNDLE_ID).widget
         INFOPLIST_FILE: Widget/Info.plist
         SKIP_INSTALL: YES
