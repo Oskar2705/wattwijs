@@ -103,6 +103,9 @@ def archive(path: Path, build: str) -> Path:
                "-destination", "generic/platform=iOS", "-archivePath", str(path),
                f"CURRENT_PROJECT_VERSION={build}", "CODE_SIGNING_ALLOWED=NO")
     app = next((path / "Products/Applications").glob("*.app"))
+    for bundle in (app, *(app / "PlugIns").glob("*.appex")):
+        if plistlib.loads((bundle / "Info.plist").read_bytes()).get("UIDeviceFamily") != [1]:
+            raise SystemExit(f"{bundle.name} is niet alleen voor de iPhone gebouwd; Apple weigert de upload dan.")
     # Zonder handtekening raakt het exporteren de rechten kwijt, en dan komen er geen meldingen aan.
     # Daarom een lege (ad-hoc) handtekening mét de rechten; het exporteren vervangt die. Van binnen naar buiten.
     for appex in (app / "PlugIns").glob("*.appex"):
