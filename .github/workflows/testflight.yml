@@ -8,6 +8,11 @@ on:
         description: Uploaden naar TestFlight (uit = alleen bouwen, ondertekenen en nakijken)
         type: boolean
         default: true
+      mac:
+        description: Type Mac (beide gratis; kies de andere als de taak lang in de wachtrij staat)
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ concurrency: testflight
 jobs:
   testflight:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: brew install xcodegen
+      - run: ios/ci/install-xcodegen.sh
       - run: pip install "PyJWT[crypto]"
       - name: Bouwen, ondertekenen en uploaden
         env:
