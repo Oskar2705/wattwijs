@@ -49,7 +49,7 @@ Never roll out, upload a build or change `.env` unless the user asks.
 4. Read the last lines: `GELUKT`, `NIETS NIEUWS` or `MISLUKT`. The script only checks that the app starts, so look at the changed screen yourself too.
 5. Something wrong after all? `uitrol.sh terug` puts back the version from before the last rollout, without a rebuild. Fix or revert `main` before the next rollout, or the same version comes back.
 
-After a change in `.env`, run `docker compose up -d` instead; the script only acts on new commits.
+The script also applies a change in `.env`.
 
 **iOS app** (`ios/`): only for changes in `ios/`, or when the current build nears 90 days (TestFlight builds expire).
 1. If the build needs a server change, roll out the server first.

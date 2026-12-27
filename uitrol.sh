@@ -1,13 +1,14 @@
 #!/bin/bash
 # Zet de nieuwste versie van GitHub live, en zet de vorige terug als de nieuwe niet start.
 # Draai dit op de machine met de container:
-#   ./uitrol.sh          nieuwste versie live zetten (als er iets nieuws is)
+#   ./uitrol.sh          nieuwste versie live zetten, ook na een wijziging in .env
 #   ./uitrol.sh terug    terug naar de versie van voor de laatste uitrol
 # .env en data/ blijven ongemoeid. De oude versie draait door tot de nieuwe gebouwd is.
 set -uo pipefail
 
 SERVICE=wattwijs
-VORIGE_IMAGE=wattwijs-vorige:latest
+NU_IMAGE=wattwijs-nu:latest          # wat er draaide toen deze uitrol begon
+VORIGE_IMAGE=wattwijs-vorige:latest  # van voor de laatste geslaagde uitrol, voor 'terug'
 WACHT=${WACHT:-90}  # seconden waarin de app moet starten
 
 meld() { printf '%s\n' "$*"; }
@@ -45,10 +46,10 @@ for naam, s in bronnen.items():
 PY
 }
 
-# Zet code en image terug zonder opnieuw te bouwen.
+# zet_terug <commit> <image>: code en image terug, zonder opnieuw te bouwen.
 zet_terug() {
   git reset -q --keep "$1" || return 1
-  docker tag "$VORIGE_IMAGE" "$image" && docker compose up -d --no-build && wacht_op_app
+  docker tag "$2" "$image" && docker compose up -d --no-build && wacht_op_app
 }
 
 main() {
@@ -64,7 +65,7 @@ main() {
 
   if [ "${1:-}" = terug ]; then
     [ -s "$merk" ] || stop "er is geen vorige versie bewaard."
-    zet_terug "$(cat "$merk")" || stop "de vorige versie start niet. Kijk met: docker compose logs --tail 50"
+    zet_terug "$(cat "$merk")" "$VORIGE_IMAGE" || stop "de vorige versie start niet. Kijk met: docker compose logs --tail 50"
     rm -f "$merk"
     meld "TERUGGEZET: $(git log -1 --format='%h %s')"
     return
@@ -73,16 +74,9 @@ main() {
 
   git fetch -q origin main || stop "GitHub is niet bereikbaar. Er is niets veranderd."
   nieuw=$(git rev-parse FETCH_HEAD)
-  if [ "$oud" = "$nieuw" ] && gezond; then
-    meld "NIETS NIEUWS: $(git log -1 --format='%h %s') draait al."
-    toon_bronnen
-    return
-  fi
-
   draait=$(docker compose ps -q "$SERVICE")
   if [ -n "$draait" ]; then
-    docker tag "$(docker inspect -f '{{.Image}}' "$draait")" "$VORIGE_IMAGE" || stop "de draaiende versie is niet te bewaren."
-    rm -f "$merk"  # hoorde bij de vorige bewaarde image; pas na een geslaagde uitrol weer een nieuw merk
+    docker tag "$(docker inspect -f '{{.Image}}' "$draait")" "$NU_IMAGE" || stop "de draaiende versie is niet te bewaren."
   fi
 
   git merge -q --ff-only "$nieuw" || stop "deze map loopt niet gelijk met GitHub. Er is niets veranderd."
@@ -94,15 +88,20 @@ main() {
   fi
 
   if docker compose up -d && wacht_op_app; then
-    [ -z "$draait" ] || [ "$oud" = "$nieuw" ] || printf '%s\n' "$oud" >"$merk"
-    meld "GELUKT: $(git log -1 --format='%h %s')"
+    # Kijk naar de container, niet naar git: na een losse 'git pull' draait de nieuwe code nog niet.
+    if [ "$(docker compose ps -q "$SERVICE")" = "$draait" ]; then
+      meld "NIETS NIEUWS: de app was al bij ($(git log -1 --format='%h %s'))."
+    else
+      [ -z "$draait" ] || { docker tag "$NU_IMAGE" "$VORIGE_IMAGE" && printf '%s\n' "$oud" >"$merk"; }
+      meld "GELUKT: $(git log -1 --format='%h %s')"
+    fi
     toon_bronnen
     return
   fi
 
   docker compose logs --tail 40
   [ -n "$draait" ] || stop "de app start niet, en er is geen vorige versie."
-  zet_terug "$oud" || stop "de nieuwe versie start niet en de oude ook niet. Kijk met: docker compose logs"
+  zet_terug "$oud" "$NU_IMAGE" || stop "de nieuwe versie start niet en de oude ook niet. Kijk met: docker compose logs"
   stop "de nieuwe versie start niet. De oude versie draait weer."
 }
 
