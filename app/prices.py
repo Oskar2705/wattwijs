@@ -62,6 +62,22 @@ def cheapest_block(rows: list[dict[str, Any]], quarters: int = 8) -> dict[str, A
     return best
 
 
+def tip_window() -> tuple[int, int]:
+    """Uren waarin een tip zin heeft (PUSH_BLOCK_WINDOW), in minuten na middernacht."""
+    try:
+        lo, hi = (int(h) * 60 + int(m) for h, m in (p.split(":") for p in config.push_block_window.split("-")))
+        return lo, hi
+    except ValueError:
+        return 7 * 60, 23 * 60
+
+
+def in_tip_window(ts: int) -> bool:
+    """Valt dit hele kwartier binnen de uren voor een tip? 's Nachts zet niemand de wasmachine aan."""
+    t = datetime.fromtimestamp(ts, config.tz)
+    lo, hi = tip_window()
+    return lo <= t.hour * 60 + t.minute <= hi - QUARTER // 60
+
+
 def price_info(now: float | None = None) -> dict[str, Any] | None:
     now = now or time.time()
     tz = config.tz
@@ -94,7 +110,7 @@ def price_info(now: float | None = None) -> dict[str, Any] | None:
         "today_avg": round(statistics.mean(r["all_in"] for r in today_rows), 4) if today_rows else None,
         "next_low": extreme(min),
         "next_high": extreme(max),
-        "cheapest_2h": cheapest_block(upcoming, 8),
+        "cheapest_2h": cheapest_block([r for r in upcoming if in_tip_window(r["ts"])], 8),
         "negative": windows(upcoming, lambda r: r["export"] < 0),
         "has_tomorrow": any(r["day"] != today.isoformat() for r in rows),
     }

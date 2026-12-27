@@ -455,6 +455,9 @@ a.btn { display: inline-block; text-decoration: none; }
 #hsTable td.note button { font: inherit; background: none; border: 0; padding: 0; color: var(--ink-3); cursor: pointer; text-align: left; }
 #hsTable td.note input { font: inherit; width: 100%; min-width: 9rem; padding: .2rem .35rem; border: 1px solid var(--rule); border-radius: 6px; }
 #hsTable .now td:first-child::after { content: " (nu)"; color: var(--ink-3); font-weight: 400; }
+.fold { margin-top: .9rem; }
+.fold summary { cursor: pointer; font-weight: 700; padding: .3rem 0; }
+.fold[open] summary { margin-bottom: .5rem; }
 .hs-form h3 { margin: 0 0 .3rem; font-size: 1rem; }
 .fire-days { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
 .fire-days button { border: 1px solid var(--rule); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: .4rem .8rem; font: inherit; font-weight: 700; cursor: pointer; min-width: 4.2rem; }

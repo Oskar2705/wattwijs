@@ -160,6 +160,9 @@ class Config:
     # Herinnering om de verwarming weer terug te zetten na de tip om hem hoger te zetten
     push_heat_back_time: str = field(default_factory=lambda: _str("PUSH_HEAT_BACK_TIME", "17:00"))
 
+    # Nachtelijke back-up van de metingen in DATA_DIR/backup: zoveel dagen bewaren, 0 = uit
+    backup_keep_days: int = field(default_factory=lambda: _int("BACKUP_KEEP_DAYS", 7))
+
     # Mail
     smtp_host: str = field(default_factory=lambda: _str("SMTP_HOST"))
     smtp_port: int = field(default_factory=lambda: _int("SMTP_PORT", 587))

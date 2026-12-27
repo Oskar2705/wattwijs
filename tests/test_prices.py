@@ -102,3 +102,32 @@ def test_naive_timestamp_is_utc():
     from app.integrations.frank import _ts
 
     assert _ts("2026-11-02T12:00:00") == _ts("2026-11-02T12:00:00Z") == _ts("2026-11-02T13:00:00+01:00")
+
+
+def _day_prices(day, price_at):
+    """Een dag kwartierprijzen; price_at(uur) geeft de prijs."""
+    start = int(datetime.fromisoformat(f"{day}T00:00:00+01:00").timestamp())
+    get_db().save_prices([(start + i * 900, day, price_at(i // 4) - 0.15, price_at(i // 4)) for i in range(96)])
+    return start
+
+
+def test_cheapest_time_is_never_at_night():
+    start = _day_prices("2026-12-08", lambda h: 0.05 if h < 5 or h == 23 else 0.10 if h in (13, 14) else 0.30)
+    b = price_info(now=start + 60)["cheapest_2h"]
+    assert (b["start"], b["end"]) == (start + 13 * 3600, start + 15 * 3600)
+
+
+def test_cheapest_time_late_in_the_evening_is_tomorrow_or_nothing():
+    start = _day_prices("2026-12-10", lambda h: 0.20)
+    late = start + 21 * 3600 + 1800  # om 21:30 past er voor 23:00 geen 2 uur meer in
+    assert price_info(now=late)["cheapest_2h"] is None
+    _day_prices("2026-12-11", lambda h: 0.05 if h < 6 else 0.10 if h == 7 or h == 8 else 0.30)
+    b = price_info(now=late)["cheapest_2h"]
+    assert b["start"] == start + 86400 + 7 * 3600
+
+
+def test_wrong_tip_window_falls_back(monkeypatch):
+    from app import prices
+
+    monkeypatch.setattr(prices.config, "push_block_window", "overdag")
+    assert prices.tip_window() == (7 * 60, 23 * 60)

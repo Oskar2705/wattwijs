@@ -539,7 +539,7 @@ function renderPriceTips(p, error) {
   }
   if (p.cheapest_2h) {
     const b = p.cheapest_2h;
-    tips.push(`<li>${tipIcon.clock}<span>Goedkoopste 2 uur voor de wasmachine of vaatwasser: <strong>${dayWord(b.start)} ${clock(b.start)} tot ${clock(b.end)}</strong>, gemiddeld ${cent(b.avg)}.</span></li>`);
+    tips.push(`<li>${tipIcon.clock}<span>Goedkoopste 2 uur voor de wasmachine of vaatwasser (de nacht telt niet mee): <strong>${dayWord(b.start)} ${clock(b.start)} tot ${clock(b.end)}</strong>, gemiddeld ${cent(b.avg)}.</span></li>`);
   }
   if (p.next_high) {
     tips.push(`<li>${tipIcon.up}<span>Duurste moment van de rest van vandaag: <strong>${clock(p.next_high.ts)}</strong>, ${cent(p.next_high.all_in)}. Dan liever geen grote verbruikers aan.</span></li>`);
@@ -1696,12 +1696,13 @@ function renderFireDays(days) {
 
 async function saveNote(week, text) {
   hs.editing = null;
+  $("#noteMsg").textContent = "";
   try {
     await postJSON("/api/heatstats/note", { week_start: week, text });
     const w = hs.data.weeks.find((x) => x.week_start === week);
     if (w) w.note = text.trim();
   } catch (e) {
-    gasMsg(`Notitie opslaan lukte niet: ${e.message || e}`, true);
+    $("#noteMsg").textContent = `Notitie opslaan lukte niet: ${e.message || e}`;
   }
   renderHeatStats();
 }
