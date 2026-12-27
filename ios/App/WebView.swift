@@ -41,7 +41,7 @@ struct WebView: UIViewRepresentable {
         context.coordinator.parent = self
         if context.coordinator.lastReload != reloadToken {
             context.coordinator.lastReload = reloadToken
-            if webView.url == nil {
+            if webView.backForwardList.currentItem == nil {   // nog nooit een pagina geladen, dus niets te herladen
                 webView.load(URLRequest(url: AppConfig.baseURL))
             } else {
                 webView.reload()
