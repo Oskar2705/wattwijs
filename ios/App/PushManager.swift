@@ -38,11 +38,11 @@ final class PushManager {
     }
 
     func enable() {
+        waitingForPage = true   // ook bij weigeren of een fout wacht de pagina op antwoord
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             DispatchQueue.main.async {
                 if granted {
                     self.permission = "granted"
-                    self.waitingForPage = true
                     UIApplication.shared.registerForRemoteNotifications()
                 } else {
                     self.permission = "denied"

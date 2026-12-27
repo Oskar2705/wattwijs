@@ -25,14 +25,14 @@ Zet de sleutel in de map `data` naast `docker-compose.yml` als `apns.p8`, en vul
 ```
 APNS_KEY_ID=XXXXXXXXXX
 APNS_TEAM_ID=ABCDE12345
-APNS_TOPIC=nl.oshark.paleisfeith
+APNS_TOPIC=nl.example.wattwijs
 ```
 
 `APNS_TOPIC` is precies de bundle-ID uit stap 3. Herstart daarna de server (`docker compose up -d --build`).
 
 ## 3. App bouwen op een Mac
 
-Nodig: Xcode 16 of nieuwer en [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Nodig: Xcode 26 of nieuwer (oudere versies accepteert Apple niet meer voor TestFlight) en [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```
 cd ios

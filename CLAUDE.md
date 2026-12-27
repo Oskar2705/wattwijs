@@ -35,7 +35,7 @@ SwiftUI, iOS 17+, iPhone only. Full setup guide: `ios/README.md`.
   - `POST /api/push/apns`;
   - the `/api/live` fields the widget reads (`Shared/LiveData.swift`).
 - The app and widget send no login, so they don't work with `BASIC_AUTH_USER` set. Protect the server another way, such as Tailscale.
-- Building needs a Mac with Xcode 16+. CI only runs pytest and the Docker build, so say so when a Swift change has not been built.
+- Building needs a Mac with Xcode 26+ (Apple refuses uploads from older versions). CI compiles the app and widget unsigned when `ios/` changes (`.github/workflows/ios.yml`); signing, push and TestFlight are only tested on the Mac and a real iPhone.
 
 ## Roll out
 Never roll out, upload a build or change `.env` unless the user asks.
