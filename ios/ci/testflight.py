@@ -80,9 +80,29 @@ def ensure_bundle_id(api: Api, identifier: str, name: str, push: bool = False) -
     return item["attributes"]["seedId"]
 
 
-def app_exists(api: Api, identifier: str) -> bool:
+def find_app(api: Api, identifier: str) -> str | None:
     found = api("GET", "apps", {"filter[bundleId]": identifier})["data"]
-    return any(a["attributes"]["bundleId"] == identifier for a in found)
+    return next((a["id"] for a in found if a["attributes"]["bundleId"] == identifier), None)
+
+
+def check_automatic_testers(api: Api, app_id: str, allow_more: bool = False) -> None:
+    """Stopt als een nieuwe build ongetest bij anderen terechtkomt.
+
+    Een interne groep met automatische distributie krijgt elke build meteen. Dat hoort alleen de groep van
+    degene die test te zijn. Namen van groepen en testers komen niet in de (openbare) log.
+    """
+    groups = api("GET", "betaGroups", {"filter[app]": app_id, "limit": "200"})["data"]
+    automatic = [g for g in groups if g["attributes"].get("isInternalGroup") and g["attributes"].get("hasAccessToAllBuilds")]
+    testers = {t["id"] for g in automatic
+               for t in api("GET", f"betaGroups/{g['id']}/betaTesters", {"limit": "200"})["data"]}
+    print(f"Testgroepen: {len(groups)}, waarvan met automatische distributie: {len(automatic)} "
+          f"({len(testers)} tester(s) krijgen deze build meteen).")
+    if not testers:
+        raise SystemExit("Niemand krijgt deze build vanzelf. Maak in TestFlight een interne groep met automatische "
+                         "distributie en zet jezelf erin.")
+    if len(testers) > 1 and not allow_more:
+        raise SystemExit("Meer dan één tester zou deze build ongetest krijgen. Zet de anderen in een interne groep "
+                         "zonder automatische distributie, of start de taak met 'meer_testers' aan.")
 
 
 # ---------------- bouwen ----------------
@@ -180,9 +200,12 @@ def main(args: list[str]) -> None:
     ensure_bundle_id(api, f"{bundle_id}.widget", f"{name} widget")
 
     upload = "--no-upload" not in args
-    if upload and not app_exists(api, bundle_id):
-        raise SystemExit("De bundle-ID staat klaar, maar de app zelf nog niet. Maak hem aan in App Store Connect "
-                         "(Apps, +, New App) en start deze taak opnieuw.")
+    if upload:
+        app_id = find_app(api, bundle_id)
+        if not app_id:
+            raise SystemExit("De bundle-ID staat klaar, maar de app zelf nog niet. Maak hem aan in App Store Connect "
+                             "(Apps, +, New App) en start deze taak opnieuw.")
+        check_automatic_testers(api, app_id, os.environ.get("ALLOW_MORE_TESTERS") == "true")
 
     archive(path, build)
     auth = ["-authenticationKeyPath", str(key_file), "-authenticationKeyID", key_id,

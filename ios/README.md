@@ -53,7 +53,8 @@ Eenmalig:
 4. App Store Connect → Apps → **+** → New App, met die bundle-ID.
 
 Daarna, voor elke build: Actions → **TestFlight** → Run workflow. Het buildnummer gaat vanzelf omhoog. De builds zijn
-alleen voor interne testers. Ga verder bij stap 5.3.
+alleen voor interne testers. De taak stopt als meer dan één tester de build meteen zou krijgen: zet anderen in een
+interne groep zonder automatische distributie. Ga verder bij stap 5.3.
 
 ## 4. Of: bouwen op je eigen Mac
 
