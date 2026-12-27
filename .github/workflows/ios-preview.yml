@@ -21,7 +21,7 @@ jobs:
           printf 'APP_DISPLAY_NAME = Feithpaleis\nWATTWIJS_BUNDLE_ID = nl.example.wattwijs\nWATTWIJS_URL = http:/$()/localhost:8123\n' > ios/Local.xcconfig
           for p in App Widget; do /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity dict' -c 'Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true' ios/$p/Info.plist; done
           mkdir -p ios/Preview
-          sed '/^@main/d' ios/Widget/WattwijsWidget.swift > ios/Preview/W.swift
+          sed -e '/^@main/d' -e 's/@Environment(.*) private var family/var family: WidgetFamily/' ios/Widget/WattwijsWidget.swift > ios/Preview/W.swift
           cat > ios/Preview/P.swift <<'S'
           import SwiftUI
           import WidgetKit
@@ -30,7 +30,7 @@ jobs:
             @State var live: LiveSnapshot?
             @State var err = ""
             func box(_ e: LiveEntry, _ f: WidgetFamily, _ w: CGFloat) -> some View {
-              LiveWidgetView(entry: e).environment(\.widgetFamily, f).padding(16).frame(width: w, height: 158)
+              LiveWidgetView(family: f, entry: e).padding(16).frame(width: w, height: 158)
                 .background(Color(uiColor: .widgetBackground)).clipShape(RoundedRectangle(cornerRadius: 24))
             }
             var body: some View {
