@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aircontimer, backup, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
+from . import aircontimer, backup, batterycontrol, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
 from .config import config
 from .db import ENERGY_COLS, consumption_wh, get_db, month_days, self_sufficiency
 from .state import state
@@ -143,6 +143,8 @@ def start_tasks() -> list[asyncio.Task]:
             tasks.append(("prijzen", partial(prices.run, integ.factory())))
     if SELECTED.get("aircon"):
         tasks.append(("airco-timers", aircontimer.run))
+    if SELECTED.get("battery"):
+        tasks.append(("slim laden", batterycontrol.run))
     if config.push_enabled:
         tasks.append(("meldingen", notifier.run))
     if weather.enabled() and not config.demo:
@@ -161,6 +163,10 @@ async def lifespan(app: FastAPI):
         config.demo, " ".join(f"{r}={k or '-'}" for r, k in SELECTED.items()), config.mail_enabled, config.push_enabled,
     )
     yield
+    try:  # vóór het stoppen van de taken: de verbinding met de batterij is dan nog open
+        await asyncio.wait_for(batterycontrol.controller.release(), timeout=6)
+    except Exception:  # noqa: BLE001
+        log.exception("Batterij terugzetten bij afsluiten")
     for t in tasks:
         t.cancel()
     recorder.recorder.flush()
@@ -420,6 +426,29 @@ async def aircon_set(unit_id: str, request: Request) -> dict[str, Any]:
     if not unit.get("on"):
         aircontimer.timers.clear(unit_id)  # met de hand uitgezet: de timer is niet meer nodig
     return {**unit, "off_at": aircontimer.timers.off_at(unit_id)}
+
+
+# ---------------- thuisbatterij (slim laden) ----------------
+
+
+@app.get("/api/battery")
+def battery_view() -> dict[str, Any]:
+    return batterycontrol.controller.view()
+
+
+@app.post("/api/battery")
+async def battery_set(request: Request) -> dict[str, Any]:
+    """{"on": false} zet slim laden uit; de batterij regelt zichzelf dan weer."""
+    if config.battery_control == "uit" or not state.battery.configured:
+        raise HTTPException(403, "Slim laden staat niet ingesteld (BATTERY_CONTROL).")
+    on = (await _json_body(request)).get("on")
+    if not isinstance(on, bool):
+        raise HTTPException(400, "Ongeldig verzoek.")
+    await batterycontrol.set_on(on)
+    view = batterycontrol.controller.view()
+    if not on and view["doing"] != "auto":
+        raise HTTPException(502, "De batterij antwoordt niet. We blijven het proberen.")
+    return view
 
 
 # ---------------- verwarming (tado) ----------------

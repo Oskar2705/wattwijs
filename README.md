@@ -20,7 +20,8 @@ It was built for one Dutch household with a heat pump, a home battery, solar pan
 - **Dynamic prices** (15-minute resolution) with costs and revenue in euros, the cheapest 2-hour block of the day, and warnings for negative prices.
 - **Installable web app with push notifications**, including on iPhone: a morning message with the sun forecast and the best time to use power, an evening summary of the day, panel alerts and a weekly summary.
 - **Climate tab**: set the temperature per room on tado° X, and switch air conditioners on or off with mode, temperature, air direction and fan speed, and set an off timer per unit or for all of them. Air conditioner usage is estimated per unit.
-- **Read-only by default.** The app never changes a setting on any device, except the air conditioners and the tado° heating when someone uses the Klimaat tab (`AIRCO_CONTROL=0` makes the air conditioners read-only).
+- **Read-only by default.** The app never changes a setting on any device, except the air conditioners and the tado° heating when someone uses the Klimaat tab (`AIRCO_CONTROL=0` makes the air conditioners read-only), and a home battery if you turn on smart charging yourself (`BATTERY_CONTROL=1`).
+- **Smart charging** (optional, off by default): the app charges the home battery when electricity is cheap and saves it for the expensive hours, using the 15-minute prices, the sun forecast and your own usage. The rest of the time the battery regulates itself.
 - **Demo mode** with simulated data, so you can try it without any hardware.
 
 The user interface is in Dutch. Translations are welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)).
@@ -80,6 +81,7 @@ The app has to reach the battery, the P1 dongle and (optionally) the inverter **
 2. The battery accepts **one** local connection at a time. If the Home Assistant `aecc_battery` integration also talks to it, turn one of them off.
 3. Find the battery and check its level and signs: `docker compose exec wattwijs python -m app.checkbattery`. It only reads. With `BATTERY_HOST` still empty it searches the network of `P1_HOST` and prints the address.
 4. If the battery is on but does not answer, switch it off and on again. Some batteries only accept a new connection in the first half minute after a restart, so the app retries every few seconds.
+5. **Smart charging** (optional, needs dynamic prices and a week of history). With `BATTERY_HOST` still empty, run `docker compose exec wattwijs python -m app.testbattery <ip> --ja`: about 8 minutes, it tries each command and puts the settings back. Then set `BATTERY_CONTROL=proef` to see the plan without sending anything, and `BATTERY_CONTROL=1` to let the app control the battery. Turn off price control in the maker's app, or the two will override each other. If the app stops, charging ends within half an hour. If it stops while saving the battery for later, the battery does nothing until the app is back. `python -m app.checkplan` estimates the yield from your own history.
 
 **SolarEdge**
 

@@ -9,13 +9,14 @@ Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS
 - `app/backup.py` – nightly copy of the database to `DATA_DIR/backup` (not in demo mode).
 - `app/panels.py` – per-panel check (compare with neighbours in the same row of `PANEL_LAYOUT`).
 - `app/prices.py`, `app/notifier.py`, `app/push.py`, `app/exportwatch.py` – prices/costs, push messages, Web Push, export push.
+- `app/batteryplan.py` (pure planner), `app/batterycontrol.py` (sends the plan), `app/testbattery.py` (short test on a real battery that restores its settings), `app/checkplan.py` (what smart charging would have yielded on the stored history).
 - `app/apns.py` – push to the iOS app through Apple (APNs); the web app uses Web Push. Both share the subscription table and per-type settings in `app/push.py`.
 - `ios/` – iOS app and widget, see below.
 - tado allows 100 API requests a day without Auto-Assist: keep polling sparse and don't refetch after commands.
 - `tests/` – pytest, recorded device responses. Run `pytest -q`.
 
 ## Rules
-- Integrations are **read-only**: never change device settings. Only exceptions: the `aircon` and `heating` roles, and only on an explicit user action in the Klimaat tab (`src.control`). `AIRCO_CONTROL=0` makes the air conditioners read-only.
+- Integrations are **read-only**: never change device settings. Only exceptions: the `aircon` and `heating` roles, and only on an explicit user action in the Klimaat tab (`src.control`). `AIRCO_CONTROL=0` makes the air conditioners read-only. One role may act on its own: `battery`, only through `app/batterycontrol.py` and only with `BATTERY_CONTROL=1` (default off). There the resting state is always the battery's own control, charge commands expire by themselves, and the user can switch it off in the app.
 - Never crash a loop: catch, `src.error(msg)`, back off, retry.
 - The UI text is **Dutch**, short plain sentences, for a non-technical user. Code comments and docs may be English.
 - No personal data in the repo: no real IPs, serials, site IDs, names or addresses. Screenshots only from `DEMO=1`.

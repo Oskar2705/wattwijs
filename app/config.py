@@ -28,6 +28,14 @@ def _str(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip()
 
 
+def battery_control_mode(spec: str) -> str:
+    """BATTERY_CONTROL: "uit" (alleen lezen), "proef" (plan tonen, niets sturen) of "aan"."""
+    v = (spec or "").strip().lower()
+    if v in {"1", "true", "yes", "ja", "on", "aan"}:
+        return "aan"
+    return "proef" if v in {"proef", "test", "dry"} else "uit"
+
+
 def _optfloat(name: str) -> float | None:
     val = (os.getenv(name) or "").strip().replace(",", ".")
     try:
@@ -66,6 +74,16 @@ class Config:
     battery_host: str = field(default_factory=lambda: _str("BATTERY_HOST"))
     battery_port: int = field(default_factory=lambda: _int("BATTERY_PORT", 8080))
     battery_poll_s: float = field(default_factory=lambda: _float("BATTERY_POLL_SECONDS", 5))
+    # Slim laden (app/batterycontrol.py): 0 = alleen lezen, proef = plan tonen maar niets sturen, 1 = aansturen
+    battery_control: str = field(default_factory=lambda: battery_control_mode(_str("BATTERY_CONTROL")))
+    battery_capacity_kwh: float = field(default_factory=lambda: _float("BATTERY_CAPACITY_KWH", 5.12))
+    # Meer dan 800 W alleen als de batterij op een eigen groep zit
+    battery_charge_w: float = field(default_factory=lambda: min(2500.0, max(100.0, _float("BATTERY_CHARGE_W", 800))))
+    battery_discharge_w: float = field(default_factory=lambda: min(2500.0, max(100.0, _float("BATTERY_DISCHARGE_W", 800))))
+    battery_min_soc: int = field(default_factory=lambda: min(50, max(5, _int("BATTERY_MIN_SOC", 10))))
+    battery_max_soc: int = field(default_factory=lambda: min(100, max(60, _int("BATTERY_MAX_SOC", 100))))
+    # Wat er van elke geladen kWh weer uitkomt, heen en terug
+    battery_efficiency: float = field(default_factory=lambda: min(1.0, max(0.5, _float("BATTERY_EFFICIENCY", 0.80))))
     grid_invert: bool = field(default_factory=lambda: _bool("GRID_INVERT"))
 
     # Slimme meter rechtstreeks (los van de batterij)

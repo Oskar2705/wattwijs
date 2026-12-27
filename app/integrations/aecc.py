@@ -7,7 +7,14 @@ Het antwoord bevat "SSumInfoList" (systeemtotalen) en "Storage_list" (per unit).
 De batterij leest zelf de P1-meter (SMeter-RS06) uit en geeft die waarde terug
 als SSumInfoList.MeterTotalActivePower: + = afname, - = teruglevering.
 
-We lezen alleen; er worden nooit Set-commando's verstuurd.
+Lezen gaat vanzelf. Aansturen (`control`) doet alleen app/batterycontrol.py, en alleen met
+BATTERY_CONTROL=1. De registers komen uit hetzelfde project:
+
+    3000 EMS aan      3020 schema (3 = zelf regelen, 6 = eigen)    3021/3022 AI laden/ontladen
+    3030 eigen stand  3003 tijdvak "aan,van,tot,W,0,6,x,0,0,max%,min%"; W < 0 = laden
+    3004-3018 overige tijdvakken
+
+Een laadopdracht krijgt altijd een eindtijd. Valt de app of de Pi uit, dan stopt het laden vanzelf.
 """
 
 from __future__ import annotations
@@ -15,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..config import config
@@ -27,6 +36,12 @@ _DECODER = json.JSONDecoder()
 MAX_BACKOFF_S = 10.0
 
 
+MODE_REGS = ("3000", "3020", "3021", "3022", "3030")
+SLOT = "3003"
+OTHER_SLOTS = tuple(str(r) for r in range(3004, 3019))
+CLOCK_SLACK = timedelta(minutes=5)  # de klok van de batterij kan iets achterlopen
+
+
 class AeccClient:
     def __init__(self, host: str, port: int, timeout: float = 10.0) -> None:
         self.host = host
@@ -36,6 +51,7 @@ class AeccClient:
         self._writer: asyncio.StreamWriter | None = None
         self._buf = b""
         self._serial = 0
+        self._lock = asyncio.Lock()  # uitlezen en aansturen delen één verbinding
 
     async def connect(self) -> None:
         await self.close()
@@ -53,13 +69,40 @@ class AeccClient:
                 pass
         self._reader = self._writer = None
 
-    async def get(self, command: str) -> dict[str, Any]:
+    async def get(self, command: str, **extra: Any) -> dict[str, Any]:
+        return await self._request("Get", command, extra)
+
+    async def read_registers(self, registers: list[str]) -> dict[str, str]:
+        raw = await self.get("Energycontrolparameters", RegControlAddr=[int(r) for r in registers])
+        info = raw.get("ControlInfo") or raw.get("GetParameters") or raw.get("Parameters")
+        if not isinstance(info, dict):
+            raise ValueError("de batterij gaf zijn instellingen niet terug")
+        return {str(k): str(v).strip() for k, v in info.items()}
+
+    async def write_registers(self, values: dict[str, str]) -> None:
+        """Schrijft en leest daarna terug: sommige firmware zegt ja en doet niets."""
+        await self._request("Set", "Energycontrolparameters", {"SetControlInfo": values})
+        await asyncio.sleep(0.5)
+        seen = await self.read_registers([r for r in values if r in MODE_REGS])
+        wrong = [r for r in values if r in MODE_REGS and r in seen and seen[r] != values[r]]
+        if wrong:
+            raise ValueError(f"de batterij nam de opdracht niet over (register {', '.join(wrong)})")
+
+    async def _request(self, verb: str, command: str, extra: dict[str, Any]) -> dict[str, Any]:
+        async with self._lock:
+            try:
+                return await self._exchange(verb, command, extra)
+            except BaseException:
+                await self.close()  # een half antwoord mag niet bij de volgende vraag terechtkomen
+                raise
+
+    async def _exchange(self, verb: str, command: str, extra: dict[str, Any]) -> dict[str, Any]:
         if self._writer is None:
             await self.connect()
         assert self._reader and self._writer
         self._serial += 1
         serial = self._serial
-        payload = {"Get": command, "SerialNumber": serial, "CommandSource": "HA"}
+        payload = {verb: command, "SerialNumber": serial, "CommandSource": "HA", **extra}
         self._writer.write((json.dumps(payload) + "\n").encode())
         await self._writer.drain()
         async with asyncio.timeout(self.timeout):
@@ -131,18 +174,55 @@ def parse_energy_parameter(raw: dict[str, Any], grid_invert: bool = False) -> di
     return {"soc": soc, "grid_w": grid, "pv_w": pv, "battery_w": battery_w, "battery_ac_w": battery_ac}
 
 
+def time_slot(power_w: float, now: float, until: float, field7: int) -> tuple[str, float]:
+    """Tijdvak waarin de batterij laadt (power_w > 0), plus het moment waarop het echt eindigt.
+
+    Een tijdvak kan niet over middernacht heen; het stopt dan om 23:59 en wordt daarna vernieuwd."""
+    t0, t1 = datetime.fromtimestamp(now, config.tz), datetime.fromtimestamp(until, config.tz)
+    start = max(t0 - CLOCK_SLACK, t0.replace(hour=0, minute=0, second=0, microsecond=0))
+    if t1.date() != t0.date():
+        t1 = t0.replace(hour=23, minute=59, second=0, microsecond=0)
+    limits = f"{config.battery_max_soc},{config.battery_min_soc}"
+    return f"1,{start:%H:%M},{t1:%H:%M},{-round(power_w)},0,6,{field7},0,0,{limits}", t1.timestamp()
+
+
+def command(mode: str, *, slot: str = "", clear: bool = False) -> dict[str, str]:
+    """Registers voor een stand: auto (zelf regelen), hold (niets doen) of charge (met tijdvak)."""
+    empty = f"0,00:00,00:00,0,0,0,0,0,0,{config.battery_max_soc},{config.battery_min_soc}"
+    if mode == "auto":
+        return {"3000": "1", "3020": "3", "3021": "1", "3022": "1", "3030": "0", SLOT: empty}
+    if mode not in ("hold", "charge"):
+        raise ValueError(f"onbekende stand {mode!r}")
+    regs = {"3000": "1", "3020": "6", "3021": "0", "3022": "0", "3030": "1", SLOT: slot or empty}
+    if clear:  # tijdvakken van de app van de fabrikant zouden anders meedoen
+        regs.update(dict.fromkeys(OTHER_SLOTS, empty))
+    return regs
+
+
 @register(
     "battery", "aecc", "AECC-platform (Voltdeer, Sunpura, Lunergy, AEG, ...)",
-    env=("BATTERY_HOST", "BATTERY_PORT", "BATTERY_POLL_SECONDS"),
-    description="Lokaal via TCP poort 8080, alleen lezen. Geeft ook de P1-meterwaarde door als de batterij een meter heeft.",
+    env=("BATTERY_HOST", "BATTERY_PORT", "BATTERY_POLL_SECONDS", "BATTERY_CONTROL"),
+    description="Lokaal via TCP poort 8080. Alleen lezen, tenzij BATTERY_CONTROL=1. Geeft ook de P1-meterwaarde door als de batterij een meter heeft.",
 )
 async def run(src: Source) -> None:
     client = AeccClient(config.battery_host, config.battery_port)
     backoff = 2.0
     last_soc: float | None = None
+    field7 = 5
+
+    async def control(_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        mode, now = changes["mode"], time.time()
+        slot, until = "", 0.0
+        if mode == "charge":
+            slot, until = time_slot(changes["power_w"], now, changes["until"], field7)
+        await client.write_registers(command(mode, slot=slot, clear=bool(changes.get("clear"))))
+        return {"mode": mode, "until": until}
+
+    src.control = control
     while True:
         try:
             raw = await client.get("EnergyParameter")
+            field7 = 5 if raw.get("Storage_list") else 4
             if not (raw.get("SSumInfoList") or raw.get("Storage_list")):
                 raise ValueError(f"onverwacht antwoord: {str(raw)[:200]}")
             vals = parse_energy_parameter(raw, config.grid_invert)

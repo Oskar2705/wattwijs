@@ -20,7 +20,8 @@ Hij is gemaakt voor een Nederlands huishouden met een warmtepomp, een thuisbatte
 - **Dynamische prijzen** per kwartier, met kosten en opbrengst in euro's, het goedkoopste blok van 2 uur en waarschuwingen voor negatieve prijzen.
 - **Installeerbare webapp met pushmeldingen**, ook op de iPhone: een ochtendbericht met de zonverwachting en het beste moment om stroom te gebruiken, een avondoverzicht van de dag, paneelmeldingen en een weekoverzicht.
 - **Tabblad Klimaat**: de temperatuur per kamer instellen op tado° X, en airco's aan- en uitzetten met stand, temperatuur, luchtstroom en ventilator, met een uit-timer per airco of voor allemaal. Het verbruik van de airco's wordt per unit geschat.
-- **Standaard alleen lezen.** De app verandert nooit een instelling op een apparaat, behalve de airco's en de tado-verwarming als iemand het tabblad Klimaat gebruikt (de airco's zet je op alleen lezen met `AIRCO_CONTROL=0`).
+- **Standaard alleen lezen.** De app verandert nooit een instelling op een apparaat, behalve de airco's en de tado-verwarming als iemand het tabblad Klimaat gebruikt (de airco's zet je op alleen lezen met `AIRCO_CONTROL=0`). De thuisbatterij stuurt hij alleen als je slim laden zelf aanzet (`BATTERY_CONTROL=1`).
+- **Slim laden** (naar keuze, standaard uit): de app laadt de thuisbatterij als stroom goedkoop is en bewaart die voor de dure uren, op basis van de kwartierprijzen, de zonverwachting en je eigen verbruik. De rest van de tijd regelt de batterij zichzelf.
 - **Demomodus** met nepgegevens, om het zonder apparaten te proberen.
 
 ## Ondersteunde apparaten
@@ -78,6 +79,7 @@ De app moet de batterij, de P1-dongle en eventueel de omvormer **op het lokale n
 2. De batterij accepteert maar **één** lokale verbinding tegelijk. Praat de Home Assistant-integratie `aecc_battery` er ook mee, zet er dan één uit.
 3. Zoek de batterij en controleer of laadniveau en tekens kloppen: `docker compose exec wattwijs python -m app.checkbattery`. De opdracht leest alleen. Is `BATTERY_HOST` nog leeg, dan zoekt hij in het netwerk van `P1_HOST` en geeft hij het adres.
 4. Blijft het antwoord uit terwijl de batterij aan staat, zet hem dan uit en weer aan. Sommige batterijen nemen alleen in de eerste halve minuut na een herstart een nieuwe verbinding aan; de app probeert het daarom elke paar seconden opnieuw.
+5. **Slim laden** (naar keuze; vraagt dynamische prijzen en een week geschiedenis). Laat `BATTERY_HOST` nog leeg en draai `docker compose exec wattwijs python -m app.testbattery <ip> --ja`: dat duurt zo'n 8 minuten, probeert elke opdracht en zet de instellingen daarna terug. Zet dan `BATTERY_CONTROL=proef` om het plan te zien zonder dat de app iets stuurt, en `BATTERY_CONTROL=1` om de app de batterij te laten sturen. Zet sturen op prijs uit in de app van de fabrikant, anders werken de twee elkaar tegen. Valt de app uit, dan stopt het laden binnen een half uur. Valt hij uit terwijl de batterij stroom bewaart, dan doet de batterij niets tot de app terug is. `python -m app.checkplan` schat de opbrengst met je eigen geschiedenis.
 
 **SolarEdge**
 

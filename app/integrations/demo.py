@@ -72,6 +72,7 @@ class Sim:
         self.soc_wh = CAPACITY_WH * 0.45
         self.battery = battery  # BATTERY_INTEGRATION=none: de demo van een huis zonder batterij
         self.live = live
+        self.command = "auto"  # wat app/batterycontrol.py vroeg: auto, hold of charge
 
     def step(self, t: datetime, dt: float) -> dict[str, float]:
         solar = PEAK_SOLAR_W * sun(t, t.toordinal())
@@ -82,6 +83,10 @@ class Sim:
         soc_pct = self.soc_wh / CAPACITY_WH * 100
         if not self.battery:
             batt = 0.0
+        elif self.command == "hold":
+            batt = 0.0
+        elif self.command == "charge":
+            batt = config.battery_charge_w if soc_pct < config.battery_max_soc else 0.0
         elif surplus > 50 and soc_pct < 100:
             batt = min(surplus, 2400.0)
         elif surplus < -50 and soc_pct > 10:
@@ -208,7 +213,17 @@ async def _idle(src: Source) -> None:
         await asyncio.sleep(3600)
 
 
-register("battery", "demo", "Demo (nepgegevens)")(_idle)
+@register("battery", "demo", "Demo (nepgegevens)")
+async def run_battery(src: Source) -> None:
+    async def control(_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(0.5)
+        sim.command = changes["mode"]
+        return {"mode": changes["mode"], "until": changes.get("until") or 0}
+
+    src.control = control
+    await _idle(src)
+
+
 register("solar", "demo", "Demo (nepgegevens)")(_idle)
 register("heatpump", "demo", "Demo (nepgegevens)")(_idle)
 
