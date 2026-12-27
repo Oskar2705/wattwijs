@@ -79,6 +79,16 @@ jobs:
           pkill -f uvicorn; xcrun simctl terminate $D nl.example.wattwijs
           xcrun simctl launch $D nl.example.wattwijs; sleep 10
           xcrun simctl io $D screenshot shots/offline.png
+          python3 -c "
+          import http.server
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(s): s.send_response(502); s.end_headers(); s.wfile.write(b'502 Bad Gateway')
+          http.server.HTTPServer(('',8123),H).serve_forever()" & P=$!
+          xcrun simctl terminate $D nl.example.wattwijs; xcrun simctl launch $D nl.example.wattwijs; sleep 8
+          xcrun simctl io $D screenshot shots/fout502.png
+          kill $P; sleep 1
+          DEMO=1 DATA_DIR=./data APP_NAME=Feithpaleis nohup uvicorn app.main:app --port 8123 > server2.log 2>&1 &
+          sleep 40; xcrun simctl io $D screenshot shots/herstel.png
       - name: Tonen
         run: |
           for f in shots/*.png; do

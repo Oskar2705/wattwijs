@@ -91,6 +91,16 @@ struct WebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
+        // Draait de server even niet (bijvoorbeeld tijdens een update), dan geeft de proxy ervoor een kale foutpagina.
+        // Laat dan het eigen scherm zien, dat het vanzelf opnieuw probeert.
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            let status = (response.response as? HTTPURLResponse)?.statusCode ?? 200
+            guard response.isForMainFrame && status >= 500 else { return decisionHandler(.allow) }
+            decisionHandler(.cancel)
+            parent.failed = true
+        }
+
         // target="_blank" (bijvoorbeeld inloggen bij tado): in Safari openen.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

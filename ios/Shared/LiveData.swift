@@ -9,14 +9,14 @@ struct LiveSnapshot: Codable, Equatable {
     var roomTemp: Double?
     var roomTarget: Double?
     var priceNow: Double?     // euro per kWh, alles inbegrepen
-    var priceLevel: String?   // bijvoorbeeld "goedkoop" of "duur"
+    var priceLevel: String?   // "goedkoop", "gemiddeld" of "duur"
     var todaySolarWh: Double?
     var todayHouseWh: Double?
     var updated: Date
 
     static let placeholder = LiveSnapshot(
         solarW: 1240, houseW: 860, gridW: -380, heatpumpW: 420, roomTemp: 17.1, roomTarget: 17.2,
-        priceNow: 0.31, priceLevel: "normaal", todaySolarWh: 4200, todayHouseWh: 12800, updated: Date())
+        priceNow: 0.31, priceLevel: "gemiddeld", todaySolarWh: 4200, todayHouseWh: 12800, updated: Date())
 }
 
 enum LiveAPI {
