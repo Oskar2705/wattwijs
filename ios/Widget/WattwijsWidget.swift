@@ -71,7 +71,7 @@ struct LiveWidgetView: View {
             today(s)
             Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
-                header("Nu")
+                header(entry.stale ? "Laatste stand" : "Nu")
                 Spacer(minLength: 2)
                 row("sun.max.fill", .widgetSun, "Zon", Fmt.power(s.solarW))
                 Spacer(minLength: 2)
