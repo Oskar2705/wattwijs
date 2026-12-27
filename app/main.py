@@ -12,15 +12,16 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
+from functools import partial
 from html import escape as html_escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aircontimer, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
+from . import aircontimer, backup, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
 from .config import config
 from .db import ENERGY_COLS, consumption_wh, get_db, month_days, self_sufficiency
 from .state import state
@@ -34,39 +35,87 @@ STATIC = Path(__file__).parent / "static"
 # ---------------- achtergrond ----------------
 
 
+async def watch_sources(now: float, offline_since: dict[str, float], notified: set[str]) -> None:
+    """Eén ronde van de bewaking: meldt een bron die lang niets geeft, en als hij weer terug is."""
+    names = ROLE_NAMES
+    for key, src in state.sources().items():
+        if not src.configured:
+            continue
+        if key == "heating" and not (src.values.get("tado") or {}).get("linked"):
+            continue  # nog niet gekoppeld: dat is geen storing
+        if src.fresh(now):
+            offline_since.pop(key, None)
+            if key in notified:
+                notified.discard(key)
+                await push.broadcast("tech", f"{names[key]} is weer bereikbaar", "Er komen weer gegevens binnen.")
+                await mailer.send(config.split(config.admin_to), f"{config.app_name}: {names[key]} is weer bereikbaar",
+                                  f"{names[key]} levert weer gegevens." + mailer.footer())
+            continue
+        if key == "solar" and daylight.is_dark(now):
+            offline_since.pop(key, None)  # de omvormer slaapt; tel pas vanaf het licht wordt
+            continue
+        offline_since.setdefault(key, now)
+        if key not in notified and now - offline_since[key] > config.offline_alert_minutes * 60:
+            notified.add(key)
+            await push.broadcast("tech", f"{names[key]} geeft geen gegevens",
+                                 f"Al {config.offline_alert_minutes} minuten niets ontvangen. {src.last_error or ''}".strip())
+            await mailer.send(
+                config.split(config.admin_to),
+                f"{config.app_name}: {names[key]} geeft geen gegevens",
+                f"Al {config.offline_alert_minutes} minuten geen gegevens van {names[key]}.\n"
+                f"Laatste foutmelding: {src.last_error or 'onbekend'}" + mailer.footer(),
+            )
+
+
 async def watchdog() -> None:
-    """Mailt de beheerder als een bron lang onbereikbaar is (en weer terug is)."""
+    """Waarschuwt de beheerder als een bron lang onbereikbaar is (en weer terug is)."""
     offline_since: dict[str, float] = {}
     notified: set[str] = set()
-    names = ROLE_NAMES
     await asyncio.sleep(120)
     while True:
-        now = time.time()
-        for key, src in state.sources().items():
-            if not src.configured:
-                continue
-            if key == "heating" and not (src.values.get("tado") or {}).get("linked"):
-                continue  # nog niet gekoppeld: dat is geen storing
-            if src.fresh(now):
-                offline_since.pop(key, None)
-                if key in notified:
-                    notified.discard(key)
-                    await push.broadcast("tech", f"{names[key]} is weer bereikbaar", "Er komen weer gegevens binnen.")
-                    await mailer.send(config.split(config.admin_to), f"{config.app_name}: {names[key]} is weer bereikbaar",
-                                      f"{names[key]} levert weer gegevens." + mailer.footer())
-                continue
-            offline_since.setdefault(key, now)
-            if key not in notified and now - offline_since[key] > config.offline_alert_minutes * 60:
-                notified.add(key)
-                await push.broadcast("tech", f"{names[key]} geeft geen gegevens",
-                                     f"Al {config.offline_alert_minutes} minuten niets ontvangen. {src.last_error or ''}".strip())
-                await mailer.send(
-                    config.split(config.admin_to),
-                    f"{config.app_name}: {names[key]} geeft geen gegevens",
-                    f"Al {config.offline_alert_minutes} minuten geen gegevens van {names[key]}.\n"
-                    f"Laatste foutmelding: {src.last_error or 'onbekend'}" + mailer.footer(),
-                )
+        try:
+            await watch_sources(time.time(), offline_since, notified)
+            await watch_panels(time.time(), notified)
+        except Exception:  # noqa: BLE001
+            log.exception("Bewaking van de apparaten")
         await asyncio.sleep(60)
+
+
+PANELS_STALE_S = 26 * 3600  # 's nachts wordt er niets opgehaald, dus pas na ruim een dag
+
+
+def panels_stale_since(now: float) -> str | None:
+    """Moment van de laatste paneelgegevens als die te oud zijn voor de controle, anders None."""
+    at = get_db().get_kv("panel_fetched_at") if SELECTED.get("panels") else None
+    return at if at and now - datetime.fromisoformat(at).timestamp() > PANELS_STALE_S else None
+
+
+async def watch_panels(now: float, notified: set[str]) -> None:
+    """Zonder nieuwe paneelgegevens kan de avondcontrole niets vinden. Dat moet de beheerder weten."""
+    since = panels_stale_since(now)
+    if since is None:
+        notified.discard("panels")
+    elif "panels" not in notified:
+        notified.add("panels")
+        await push.broadcast("tech", "Geen nieuwe paneelgegevens",
+                             "De controle per zonnepaneel ligt al ruim een dag stil. " + (get_db().get_kv("panel_error") or ""))
+
+
+RESTART_AFTER_S = 60
+
+
+async def keep_running(name: str, start: Callable[[], Awaitable[None]]) -> None:
+    """Een taak die onverwacht stopt met een fout begint na een minuut opnieuw, zodat één fout
+    niet ongemerkt een onderdeel stillegt tot iemand de app herstart."""
+    while True:
+        try:
+            await start()
+            return  # netjes klaar (bijvoorbeeld niets ingesteld)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Taak %s gestopt door een fout, opnieuw over %d s", name, RESTART_AFTER_S)
+        await asyncio.sleep(RESTART_AFTER_S)
 
 
 ROLE_NAMES = {"grid": "slimme meter", "battery": "thuisbatterij", "solar": "zonnepanelen", "heatpump": "warmtepomp",
@@ -76,7 +125,7 @@ SELECTED: dict[str, str | None] = {}
 
 def start_tasks() -> list[asyncio.Task]:
     """Start per rol de gekozen integratie (zie app/integrations)."""
-    tasks = [recorder.run(), watchdog()]
+    tasks: list[tuple[str, Callable[[], Awaitable[None]]]] = [("opslag", recorder.run), ("bewaking", watchdog)]
     for role in integrations.ROLES:
         key = integrations.selected(role)
         SELECTED[role] = key
@@ -87,18 +136,20 @@ def start_tasks() -> list[asyncio.Task]:
             src = state.sources()[role]
             src.configured = True
             src.mode = integ.title
-            tasks.append(integ.run(src))
+            tasks.append((key, partial(integ.run, src)))
         elif role == "panels":
-            tasks.append(panels.run(integ.factory()))
+            tasks.append(("panelen", partial(panels.run, integ.factory())))
         elif role == "prices":
-            tasks.append(prices.run(integ.factory()))
+            tasks.append(("prijzen", partial(prices.run, integ.factory())))
     if SELECTED.get("aircon"):
-        tasks.append(aircontimer.run())
+        tasks.append(("airco-timers", aircontimer.run))
     if config.push_enabled:
-        tasks.append(notifier.run())
+        tasks.append(("meldingen", notifier.run))
     if weather.enabled() and not config.demo:
-        tasks.append(weather.run())
-    return [asyncio.create_task(t) for t in tasks]
+        tasks.append(("weer", weather.run))
+    if config.backup_keep_days > 0 and not config.demo:
+        tasks.append(("back-up", backup.run))
+    return [asyncio.create_task(keep_running(name, start)) for name, start in tasks]
 
 
 @asynccontextmanager
@@ -139,6 +190,15 @@ async def basic_auth(request: Request, call_next):
                 ok = False
         if not ok:
             return Response(status_code=401, headers={"WWW-Authenticate": f'Basic realm="{_realm()}"'})
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def same_site_only(request: Request, call_next):
+    """Een andere website mag de verwarming of airco niet bedienen via de browser van iemand die hier
+    toegang heeft. Browsers sturen dit kenmerk zelf mee; de iOS-app en opdrachten sturen het niet."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
+        return JSONResponse({"detail": "Niet toegestaan vanaf een andere website."}, status_code=403)
     return await call_next(request)
 
 
@@ -199,6 +259,8 @@ def live() -> dict[str, Any]:
         "contract_start": config.contract_start,
         "today": _with_ratios(t),
         "sources": {k: s.status() for k, s in state.sources().items()},
+        "solar_asleep": state.solar.configured and not state.solar.fresh() and daylight.is_dark(time.time()),
+        "version": ASSET_VERSION,  # een open app herlaadt zichzelf als er een nieuwe versie draait
         "open_alerts": db.open_alerts(),
         "site_name": config.site_name,
         "demo": config.demo,
@@ -626,6 +688,7 @@ def panel_view(day: str | None = None) -> dict[str, Any]:
         "configured": bool(SELECTED.get("panels")),
         "dead_share": panels.DEAD_SHARE,
         "error": db.get_kv("panel_error") or None,
+        "stale_since": panels_stale_since(time.time()),
     }
 
 
@@ -694,7 +757,7 @@ async def push_test(request: Request) -> dict[str, Any]:
         from . import solarforecast
 
         now = datetime.now(config.tz)
-        msg = notifier.build_morning(now, await solarforecast.day_outlook(now))
+        msg = notifier.build_morning(now, await solarforecast.day_outlook(now, save=False))
     elif kind == "evening":
         msg = notifier.build_evening(datetime.now(config.tz).date())
     elif kind == "export":

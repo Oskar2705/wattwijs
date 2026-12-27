@@ -163,7 +163,9 @@ def build_morning(now: datetime, outlook: dict[str, Any] | None = None) -> tuple
         if rows:
             neg = windows([r for r in rows if r["ts"] >= int(now.timestamp()) - QUARTER], lambda r: r["export"] < 0)
             for w in neg:
-                lines.append(f"Tussen {hm(w['start'])} en {hm(w['end'])} is de prijs negatief: stroom gebruiken levert dan zelfs iets op."); prio.append(3)
+                lines.append(f"Tussen {hm(w['start'])} en {hm(w['end'])} is de prijs negatief: "
+                             + ("stroom gebruiken levert dan zelfs iets op." if w["use_pays"]
+                                else "stroom is dan extra goedkoop en terugleveren kost geld.")); prio.append(3)
 
     for a in db.open_alerts():
         name = a["name"] or a["serial"]
@@ -185,8 +187,8 @@ def _record(day: str, t: dict[str, Any]) -> str | None:
     )
     solar = t.get("solar_wh") or 0.0
     if len(hist) >= 14 and solar > 500 and solar > max(h["s"] or 0 for h in hist):
-        return f"☀ Nieuw record: de beste zonnedag sinds de meting begon."
-    total = db.q("SELECT SUM(solar_wh) AS s FROM minute")[0]["s"] or 0.0
+        return "☀ Nieuw record: de beste zonnedag sinds de meting begon."
+    total = db.q("SELECT SUM(solar_wh) AS s FROM minute WHERE day <= ?", (day,))[0]["s"] or 0.0
     before = total - solar
     step = 500_000  # elke 500 kWh
     if total >= step and int(before // step) < int(total // step):
@@ -238,10 +240,15 @@ def fit(parts: list[str], limit: int = BODY_MAX, sep: str = "\n", prio: list[int
     return sep.join(parts[j] for j in sorted(keep))
 
 
-def story(day: date) -> list[str]:
+def story(day: date, now: datetime | None = None) -> list[str]:
     """Het dagverhaal voor het dagrapport in de app: opwek tegenover de verwachting, verbruik, waar de
-    zonnestroom heen ging, vanaf CONTRACT_START de kosten, en een record of mijlpaal als die er is."""
+    zonnestroom heen ging, vanaf CONTRACT_START de kosten, en een record of mijlpaal als die er is.
+
+    Is de dag nog bezig, dan staat er 'tot nu toe' en nog geen oordeel over de verwachting."""
     d = day.isoformat()
+    now = now or datetime.now(config.tz)
+    is_today = day == now.date()
+    busy = is_today and (now.hour, now.minute) < _hhmm(config.push_evening_time)
     t = _totals(d)
     if (t.get("minutes") or 0) < 60:
         return []
@@ -254,16 +261,18 @@ def story(day: date) -> list[str]:
     # opwek en verbruik
     p1 = []
     if solar < 50:
-        p1.append("De panelen wekten vandaag vrijwel niets op.")
+        p1.append("De panelen wekten " + ("tot nu toe" if busy else "deze dag") + " vrijwel niets op.")
     else:
-        line = f"De panelen wekten {kwh(solar)} op"
+        line = f"De panelen wekten {'tot nu toe ' if busy else ''}{kwh(solar)} op"
         expected = get_db().get_kv(f"solar_expected_{d}")
-        if expected:
+        if expected and busy:
+            line += f"; vanochtend werd {_num(float(expected))} kWh verwacht voor de hele dag"
+        elif expected:
             diff = solar / 1000 - float(expected)
             if abs(diff) < 0.3:
-                line += f", ongeveer zoals vanochtend verwacht ({_num(float(expected))} kWh)"
+                line += f", ongeveer zoals 's ochtends verwacht ({_num(float(expected))} kWh)"
             else:
-                line += f", {'meer' if diff > 0 else 'minder'} dan de {_num(float(expected))} kWh die vanochtend verwacht werd"
+                line += f", {'meer' if diff > 0 else 'minder'} dan de {_num(float(expected))} kWh die 's ochtends verwacht werd"
         p1.append(line + ".")
     p1.append(f"Het huis gebruikte {kwh(house)}{usage_split(house, hp, ac)}.")
     boiler = t.get("boiler_h")
@@ -283,7 +292,7 @@ def story(day: date) -> list[str]:
         if discharge > 50:
             p2 += f" De batterij gaf later {kwh(discharge)} terug aan het huis."
         # wat van het net kwam en de batterij in ging, gebruikte het huis (nog) niet
-        p2 += f" De rest ({kwh(max(imp - grid_batt, 0.0))}) kwam van het net."
+        p2 += f" Het huis kreeg {kwh(max(imp - grid_batt, 0.0))} van het net."
         if grid_batt > 50:
             p2 += f" Daarnaast laadde de batterij {kwh(grid_batt)} van het net bij."
         paras.append(p2)
@@ -295,7 +304,8 @@ def story(day: date) -> list[str]:
     if net_metering_over(day) and minutes and priced >= PRICE_COVERAGE_MIN * minutes:
         cost, rev = g("cost_import"), g("revenue_export")
         net = cost - rev
-        money = f"Stroom vandaag: {eur(net)}." if net >= 0 else f"Vandaag verdiend aan stroom: {eur(-net)}."
+        money = (f"Stroom kostte {'tot nu toe ' if busy else ''}{eur(net)}." if net >= 0
+                 else f"{'Tot nu toe' if busy else 'Deze dag'} verdiend aan stroom: {eur(-net)}.")
         if rev >= 0.01:
             money += f" Terugleveren leverde {eur(rev)} op."
         paras.append(money)
@@ -440,42 +450,67 @@ async def check_export(watcher: exportwatch.ExportWatcher, now: datetime) -> Non
         get_db().set_kv("heat_tip_day", now.date().isoformat())
 
 
-async def run() -> None:
-    watcher = export_watcher()
-    while True:
+async def _heat_back(now: datetime) -> None:
+    if (now.hour, now.minute) < _hhmm(config.push_heat_back_time):
+        return
+    if get_db().get_kv("heat_tip_day") != now.date().isoformat():
+        return
+
+    async def send() -> None:
+        await push.broadcast("export", *exportwatch.heat_back_message(), url="/#nu", tag="heat-back")
+    await _once(f"push_heat_back_{now.date()}", send)
+
+
+async def _morning(now: datetime) -> None:
+    today = now.date()
+    if (now.hour, now.minute) < _hhmm(config.push_morning_time) or now.hour >= 12:
+        return
+
+    async def send() -> None:
+        msg = build_morning(now, await solarforecast.day_outlook(now))
+        if msg:
+            await push.broadcast("morning", *msg, url=f"/#rapport/{today}", tag=f"morning-{today}")
+    await _once(f"push_morning_{today}", send)
+
+
+async def _evening(now: datetime) -> None:
+    today = now.date()
+    if (now.hour, now.minute) < _hhmm(config.push_evening_time):
+        return
+
+    async def send() -> None:
+        msg = build_evening(today)
+        if msg:
+            await push.broadcast("records", *msg, url=f"/#rapport/{today}", tag=f"evening-{today}")
+    await _once(f"push_evening_{today}", send)
+
+
+async def _weekly(now: datetime) -> None:
+    today = now.date()
+    if today.weekday() != 6 or (now.hour, now.minute) < _hhmm(config.push_weekly_time):
+        return
+
+    async def send() -> None:
+        msg = build_weekly(today)
+        if msg:
+            await push.broadcast("weekly", *msg, url="/#geschiedenis", tag=f"weekly-{today}")
+    await _once(f"push_weekly_{today}", send)
+
+
+async def tick(watcher: exportwatch.ExportWatcher, now: datetime) -> None:
+    """Eén ronde. Elke soort melding staat los: gaat er een mis, dan gaan de andere gewoon door."""
+    for name, step in (("terugleveren", lambda: check_export(watcher, now)), ("verwarming terug", lambda: _heat_back(now)),
+                       ("ochtend", lambda: _morning(now)), ("avond", lambda: _evening(now)), ("week", lambda: _weekly(now))):
         try:
-            now = datetime.now(config.tz)
-            today = now.date()
-            hhmm = (now.hour, now.minute)
-
-            await check_export(watcher, now)
-            if hhmm >= _hhmm(config.push_heat_back_time) and get_db().get_kv("heat_tip_day") == today.isoformat():
-                async def heat_back() -> None:
-                    await push.broadcast("export", *exportwatch.heat_back_message(), url="/#nu", tag="heat-back")
-                await _once(f"push_heat_back_{today}", heat_back)
-
-            if hhmm >= _hhmm(config.push_morning_time) and now.hour < 12:
-                async def morning() -> None:
-                    msg = build_morning(now, await solarforecast.day_outlook(now))
-                    if msg:
-                        await push.broadcast("morning", *msg, url=f"/#rapport/{today}", tag=f"morning-{today}")
-                await _once(f"push_morning_{today}", morning)
-
-            if hhmm >= _hhmm(config.push_evening_time):
-                async def evening() -> None:
-                    msg = build_evening(today)
-                    if msg:
-                        await push.broadcast("records", *msg, url=f"/#rapport/{today}", tag=f"evening-{today}")
-                await _once(f"push_evening_{today}", evening)
-
-            if today.weekday() == 6 and hhmm >= _hhmm(config.push_weekly_time):
-                async def weekly() -> None:
-                    msg = build_weekly(today)
-                    if msg:
-                        await push.broadcast("weekly", *msg, url="/#geschiedenis", tag=f"weekly-{today}")
-                await _once(f"push_weekly_{today}", weekly)
+            await step()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
-            log.exception("Pushplanner")
+            log.exception("Pushplanner (%s)", name)
+
+
+async def run() -> None:
+    watcher = export_watcher()
+    while True:
+        await tick(watcher, datetime.now(config.tz))
         await asyncio.sleep(60)

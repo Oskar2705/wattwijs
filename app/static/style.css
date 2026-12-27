@@ -15,7 +15,7 @@
   --surface: #FFFFFF;
   --ink: #1D2A2E;
   --ink-2: #4E5E63;
-  --ink-3: #6E7C80;
+  --ink-3: #5A686C;
   --rule: #D3DBD7;
   --grid-line: #E6EBE8;
   --accent: #23515C;          /* knoppen, focus */
@@ -331,6 +331,7 @@ tfoot td { font-weight: 700; border-top: 2px solid var(--rule); }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--c) 0 5px, transparent 5px 8px); }
 .tabs.five a { padding: .45rem .8rem; }
 @media (max-width: 520px) { .tabs.five a { padding: .45rem .45rem; font-size: .8rem; } }
+@media (max-width: 350px) { .tabs { gap: 0; } .tabs.five a { padding: .45rem .38rem; font-size: .76rem; } }  /* iPhone met vergrote weergave */
 
 .ac-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem 1rem; }
 .ac-units { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1.2rem; margin-top: .4rem; }
@@ -454,6 +455,9 @@ a.btn { display: inline-block; text-decoration: none; }
 #hsTable td.note button { font: inherit; background: none; border: 0; padding: 0; color: var(--ink-3); cursor: pointer; text-align: left; }
 #hsTable td.note input { font: inherit; width: 100%; min-width: 9rem; padding: .2rem .35rem; border: 1px solid var(--rule); border-radius: 6px; }
 #hsTable .now td:first-child::after { content: " (nu)"; color: var(--ink-3); font-weight: 400; }
+.fold { margin-top: .9rem; }
+.fold summary { cursor: pointer; font-weight: 700; padding: .3rem 0; }
+.fold[open] summary { margin-bottom: .5rem; }
 .hs-form h3 { margin: 0 0 .3rem; font-size: 1rem; }
 .fire-days { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
 .fire-days button { border: 1px solid var(--rule); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: .4rem .8rem; font: inherit; font-weight: 700; cursor: pointer; min-width: 4.2rem; }

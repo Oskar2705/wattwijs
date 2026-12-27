@@ -232,8 +232,9 @@ def plan_today(rad: dict[int, float], now: datetime) -> dict[str, Any] | None:
     return outlook({"rad": rad}, now)["block"]
 
 
-async def day_outlook(now: datetime) -> dict[str, Any] | None:
-    """Voor het ochtendbericht. Bewaart de verwachte opwek, zodat het avondoverzicht kan vergelijken."""
+async def day_outlook(now: datetime, save: bool = True) -> dict[str, Any] | None:
+    """Voor het ochtendbericht. Bewaart de verwachte opwek, zodat het avondoverzicht kan vergelijken
+    (niet bij een testbericht: dat zou de verwachting van die ochtend overschrijven)."""
     if not enabled():
         return None
     data = await refresh()
@@ -247,6 +248,8 @@ async def day_outlook(now: datetime) -> dict[str, Any] | None:
     log.info("Zonverwachting: %s zonuren, %s kWh, blok %s", o["sun_hours"], o["solar_kwh"],
              f"{datetime.fromtimestamp(o['block']['start'], config.tz):%H:%M} ({o['block']['surplus_w']} W over)"
              if o["block"] else "-")
+    if not save:
+        return o
     db = get_db()
     if o["solar_kwh"] is not None:
         db.set_kv(f"solar_expected_{now.date().isoformat()}", str(o["solar_kwh"]))

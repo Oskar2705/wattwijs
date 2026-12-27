@@ -17,11 +17,28 @@ self.addEventListener("fetch", (event) => {
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req.mode === "navigate" ? "/" : req, copy));
+          event.waitUntil(caches.open(CACHE).then(async (c) => {
+            await c.put(req.mode === "navigate" ? "/" : req, copy);
+            // Oude versies van app.js en style.css (?v=...) opruimen.
+            if (url.search && url.pathname.startsWith("/static/")) {
+              for (const k of await c.keys()) {
+                const u = new URL(k.url);
+                if (u.pathname === url.pathname && u.search !== url.search) await c.delete(k);
+              }
+            }
+          }));
         }
         return res;
       })
-      .catch(() => caches.match(req.mode === "navigate" ? "/" : req, { ignoreSearch: req.mode === "navigate" }))
+      .catch(async () => {
+        const hit = await caches.match(req.mode === "navigate" ? "/" : req, { ignoreSearch: req.mode === "navigate" });
+        if (!hit) return Response.error();
+        if (url.pathname !== "/api/live") return hit;
+        // Vertel de pagina dat dit een bewaarde stand is, anders lijkt hij live.
+        const headers = new Headers(hit.headers);
+        headers.set("X-Opgeslagen", "1");
+        return new Response(await hit.blob(), { status: 200, headers });
+      })
   );
 });
 

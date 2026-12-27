@@ -184,14 +184,41 @@ async def _deliver(sub: dict[str, Any], payload: dict[str, Any]) -> tuple[bool, 
     return ok, msg
 
 
+RETRY_AFTER_S = (60, 300, 900, 1800)
+_retries: set[asyncio.Task] = set()
+
+
+def _temporary(msg: str) -> bool:
+    """Geen verbinding, te druk of een fout bij de pushdienst: later nog eens proberen heeft zin."""
+    code = msg[:3]
+    return not code.isdigit() or code == "429" or code.startswith("5")
+
+
+async def _retry(sub: dict[str, Any], payload: dict[str, Any], delays: tuple[float, ...]) -> None:
+    for delay in delays:
+        await asyncio.sleep(delay)
+        if not get_db().q("SELECT 1 FROM push_sub WHERE endpoint=?", (sub["endpoint"],)):
+            return  # meldingen zijn intussen uitgezet
+        ok, msg = await _deliver(sub, payload)
+        if ok:
+            log.info("Pushmelding '%s' alsnog verstuurd", payload.get("title"))
+        if ok or not _temporary(msg):
+            return
+
+
 async def broadcast(kind: str, title: str, body: str, url: str = "/", tag: str | None = None) -> int:
     """Stuur naar alle telefoons die deze soort melding aan hebben staan. Geeft het aantal geslaagde terug."""
     if not config.push_enabled:
         return 0
     sent = 0
     for s in subscriptions(kind):
-        ok, _ = await _deliver(s["sub"], {"title": title, "body": body, "url": url, "tag": tag or kind})
+        payload = {"title": title, "body": body, "url": url, "tag": tag or kind}
+        ok, msg = await _deliver(s["sub"], payload)
         sent += ok
+        if not ok and _temporary(msg):  # even geen internet: het bericht mag niet verloren gaan
+            task = asyncio.create_task(_retry(s["sub"], payload, RETRY_AFTER_S))
+            _retries.add(task)
+            task.add_done_callback(_retries.discard)
     if sent:
         log.info("Pushmelding '%s' verstuurd naar %d telefoon(s)", title, sent)
     return sent

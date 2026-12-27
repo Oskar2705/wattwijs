@@ -192,6 +192,18 @@ Always set `BASIC_AUTH_USER` and `BASIC_AUTH_PASS`, or put the app behind Tailsc
 - Hourly CSV: on the History tab, or directly at `/api/export.csv?start=2027-01-01&end=2027-01-31`.
 - House consumption is computed as `grid + solar + battery output`, where battery output is negative while charging. The heat pump is part of the house consumption.
 
+### Backup
+
+Every night after 03:00 the app copies its database to `data/backup/energie-YYYY-MM-DD.sqlite.gz` and keeps the last `BACKUP_KEEP_DAYS` (default 7, 0 = off). The copy is checked and safe to take while the app runs. If it fails, phones with *Technical* notifications on get a message.
+
+The copies are on the same disk as the original, so also fetch them to another computer now and then:
+
+```bash
+scp "<user>@<pi>:wattwijs/data/backup/*.gz" <folder>/
+```
+
+To restore: `docker compose down`, remove `data/energie.sqlite-wal` and `data/energie.sqlite-shm`, unpack the backup over the database (`gunzip -c data/backup/<file>.gz > data/energie.sqlite`), then `docker compose up -d`. The backup holds the measurements, prices and notification sign-ups. It does not hold the key files in `data/` (tado link, push keys, `apns.p8`).
+
 ## Development
 
 ```bash

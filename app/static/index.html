@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#EDF1EE">
+  <meta name="theme-color" content="#EDF1EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#12191B" media="(prefers-color-scheme: dark)">
   <title>Wattwijs</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
@@ -103,7 +104,7 @@
 
         <div class="story-wrap">
           <h2>Wat er nu gebeurt</h2>
-          <ul class="story" id="story" aria-live="polite"></ul>
+          <ul class="story" id="story"></ul>
           <p class="hp-detail" id="hpDetail"></p>
         </div>
       </div>
@@ -226,21 +227,33 @@
         <div class="ac-units" id="heatRooms"></div>
         <p class="hint ac-note" id="heatNote"></p>
       </div>
-      <div id="hsWrap" hidden>
+      <div id="acWrap" hidden>
         <div class="ac-head">
-          <h2 class="section-title">Verwarming per week</h2>
-          <p class="hint">Hoeveel stroom en gas het verwarmen kostte, en hoe koud het was. Per graaddag kun je weken eerlijk vergelijken, ook als het de ene week kouder was dan de andere.</p>
+          <h2 class="section-title">Airco's</h2>
+          <p class="hint" id="acSummary"></p>
         </div>
-        <div class="table-wrap" id="hsTable"></div>
-        <p class="hint ac-note">Graaddagen: per dag 18 graden min de gemiddelde buitentemperatuur. COP: hoeveel warmte de warmtepomp per kWh stroom maakt (hoger is beter). Aanvoer is de gemeten watertemperatuur, Streef wat de stooklijn (en Smart correction) vraagt. Ketel bij: hoe lang de cv-ketel meehielp. Gas telt zonder het deel voor douchen en koken.<span id="hsTempSrc"></span></p>
+        <p class="ac-error" id="acError" hidden></p>
+        <div class="ac-all" id="acAll" hidden></div>
+        <div class="ac-units" id="acUnits"></div>
+        <p class="hint ac-note" id="acNote">Het verbruik is een schatting: de airco's geven zelf alleen door hoeveel ze per run verbruiken, in stappen van 0,25 kWh. Na een opdracht kan de Smart M-Air-app de airco een minuut lang niet bedienen. De ECO-stand van de afstandsbediening kan via wifi niet worden ingesteld; een opdracht vanuit deze app zet ECO waarschijnlijk uit. Een timer loopt op de server, dus de airco gaat ook uit als je telefoon dicht is; zet je de airco eerder uit, dan vervalt de timer.</p>
+      </div>
+      <div id="hsWrap" hidden>
+        <h2 class="section-title">Bijhouden</h2>
         <div class="card hs-form">
           <h3>Vuurtje gestookt?</h3>
           <p class="hint">Tik de dagen aan waarop de kachel of open haard brandde. De warmtepomp hoeft dan minder te doen, dus die dagen tellen niet mee bij stroom en gas per graaddag.</p>
           <div class="fire-days" id="fireDays" role="group" aria-label="Dagen met een vuurtje"></div>
           <p class="hs-msg" id="fireMsg" role="status"></p>
         </div>
-        <div class="card hs-form">
-          <h3>Gas invullen</h3>
+        <details class="card fold">
+          <summary>Verwarming per week</summary>
+          <p class="hint">Hoeveel stroom en gas het verwarmen kostte, en hoe koud het was. Per graaddag kun je weken eerlijk vergelijken, ook als het de ene week kouder was dan de andere.</p>
+          <div class="table-wrap" id="hsTable"></div>
+          <p class="hs-msg err" id="noteMsg" role="status"></p>
+          <p class="hint ac-note">Graaddagen: per dag 18 graden min de gemiddelde buitentemperatuur. COP: hoeveel warmte de warmtepomp per kWh stroom maakt (hoger is beter). Aanvoer is de gemeten watertemperatuur, Streef wat de stooklijn (en Smart correction) vraagt. Ketel bij: hoe lang de cv-ketel meehielp. Gas telt zonder het deel voor douchen en koken.<span id="hsTempSrc"></span></p>
+        </details>
+        <details class="card fold">
+          <summary>Gas invullen</summary>
           <p class="hint">Neem het gasverbruik over uit de app van je energieleverancier, of reken het uit met twee meterstanden.</p>
           <form id="gasForm" class="hs-row">
             <label>Van <input type="date" name="start" required></label>
@@ -255,17 +268,7 @@
             <button class="btn ghost" type="submit">Opslaan</button>
           </form>
           <p class="hint">Tip: neem je gemiddelde gasverbruik per dag in de zomer, als de verwarming uit staat.</p>
-        </div>
-      </div>
-      <div id="acWrap" hidden>
-        <div class="ac-head">
-          <h2 class="section-title">Airco's</h2>
-          <p class="hint" id="acSummary"></p>
-        </div>
-        <p class="ac-error" id="acError" hidden></p>
-        <div class="ac-all" id="acAll" hidden></div>
-        <div class="ac-units" id="acUnits"></div>
-        <p class="hint ac-note" id="acNote">Het verbruik is een schatting: de airco's geven zelf alleen door hoeveel ze per run verbruiken, in stappen van 0,25 kWh. Na een opdracht kan de Smart M-Air-app de airco een minuut lang niet bedienen. De ECO-stand van de afstandsbediening kan via wifi niet worden ingesteld; een opdracht vanuit deze app zet ECO waarschijnlijk uit. Een timer loopt op de server, dus de airco gaat ook uit als je telefoon dicht is; zet je de airco eerder uit, dan vervalt de timer.</p>
+        </details>
       </div>
     </section>
     <!-- ============ DAGRAPPORT ============ -->

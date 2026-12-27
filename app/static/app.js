@@ -146,6 +146,9 @@ function lineChart(host, { x, series, x0, x1, yFmt, xTickFmt, xTicks, tooltip })
   // directe labels aan het eind van elke lijn, botsingen voorkomen
   labels.sort((a, b) => a.y - b.y);
   for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 15) labels[i].y = labels[i - 1].y + 15;
+  // en niet door de tijdas heen: van onderen af weer omhoog schuiven
+  let floor = f.m.t + f.ih - 6;
+  for (let i = labels.length - 1; i >= 0; i--) { labels[i].y = Math.min(labels[i].y, floor); floor = labels[i].y - 15; }
   for (const l of labels) {
     if (l.x > f.m.l + f.iw - 70) continue; // dag bijna vol: legenda volstaat
     const t = el("text", { x: l.x + 6, y: l.y + 4, class: "dlabel" }, f.svg);
@@ -350,7 +353,7 @@ function renderLive(d) {
   $("#today").innerHTML = [
     tile("Zelf voorzien", "", t.self_sufficiency == null ? "–" : `${nl0.format(t.self_sufficiency)}<small>%</small>`, "van het verbruik kwam van eigen zon of batterij", true),
     tile("Opgewekt", COLORS.sun, kwh(t.solar_wh)),
-    tile("Verbruikt", COLORS.house, kwh(t.house_wh), hasAc ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : ""),
+    tile("Verbruikt", COLORS.house, kwh(t.house_wh), hasAc && t.aircon_wh >= 50 ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : ""),
     tile("Warmtepomp", COLORS.hp, kwh(t.heatpump_wh)),
     tile("Van het net", COLORS.grid, kwh(t.import_wh)),
     tile("Teruggeleverd", COLORS.grid, kwh(t.export_wh)),
@@ -398,16 +401,37 @@ function renderLive(d) {
   const names = { grid: "Slimme meter", battery: "Thuisbatterij", solar: "Zonnepanelen", heatpump: "Warmtepomp", aircon: "Airco's", heating: "Verwarming" };
   $("#sources").innerHTML = Object.entries(d.sources)
     .map(([k, src]) => {
-      const cls = !src.configured ? "" : src.online ? "ok" : "down";
-      const txt = !src.configured ? "niet ingesteld" : src.online ? (src.mode ? `verbonden via ${src.mode}` : "verbonden") : "geen verbinding";
+      const asleep = k === "solar" && d.solar_asleep;
+      const cls = !src.configured || asleep ? "" : src.online ? "ok" : "down";
+      const txt = !src.configured ? "niet ingesteld" : asleep ? "slaapt tot het licht wordt" : src.online ? (src.mode ? `verbonden via ${src.mode}` : "verbonden") : "geen verbinding";
       return `<li class="${cls}" title="${esc(src.error || "")}"><span class="st"></span>${names[k]}: ${txt}</li>`;
     })
     .join("");
 }
 
-async function pollLive() {
+// Versie van deze pagina; de server geeft de zijne mee, zodat een app die lang openstaat zich bijwerkt.
+const PAGE_VERSION = new URL(document.currentScript.src).searchParams.get("v");
+function updateIfNeeded(version) {
+  if (!version || !PAGE_VERSION || version === PAGE_VERSION) return;
   try {
-    renderLive(await getJSON("/api/live"));
+    if (sessionStorage.getItem("updatedTo") === version) return;  // één keer proberen, nooit blijven herladen
+    sessionStorage.setItem("updatedTo", version);
+  } catch { return; }
+  location.reload();
+}
+
+async function pollLive(returned = false) {
+  try {
+    const r = await fetch("/api/live", { cache: "no-store" });
+    if (!r.ok) throw new Error(`${r.status}`);
+    const d = await r.json();
+    const saved = r.headers.get("X-Opgeslagen") === "1";  // geen verbinding: de laatst bewaarde stand (sw.js)
+    if (returned && !saved) updateIfNeeded(d.version);
+    renderLive(d);
+    if (saved) {
+      $("#pulse").className = "pulse stale";
+      $("#pulseText").textContent = `Geen verbinding, dit is de stand van ${when(d.now.ts)}`;
+    }
   } catch (e) {
     $("#pulse").className = "pulse stale";
     $("#pulseText").textContent = `Geen verbinding met ${APP_NAME}`;
@@ -515,7 +539,7 @@ function renderPriceTips(p, error) {
   }
   if (p.cheapest_2h) {
     const b = p.cheapest_2h;
-    tips.push(`<li>${tipIcon.clock}<span>Goedkoopste 2 uur voor de wasmachine of vaatwasser: <strong>${dayWord(b.start)} ${clock(b.start)} tot ${clock(b.end)}</strong>, gemiddeld ${cent(b.avg)}.</span></li>`);
+    tips.push(`<li>${tipIcon.clock}<span>Goedkoopste 2 uur voor de wasmachine of vaatwasser (de nacht telt niet mee): <strong>${dayWord(b.start)} ${clock(b.start)} tot ${clock(b.end)}</strong>, gemiddeld ${cent(b.avg)}.</span></li>`);
   }
   if (p.next_high) {
     tips.push(`<li>${tipIcon.up}<span>Duurste moment van de rest van vandaag: <strong>${clock(p.next_high.ts)}</strong>, ${cent(p.next_high.all_in)}. Dan liever geen grote verbruikers aan.</span></li>`);
@@ -622,7 +646,7 @@ function keyLabel(mode, key) {
 
 async function loadHistory() {
   const [mode, key] = [hist.mode, hist.key];
-  const range = mode === "hour" ? [key, key] : mode === "day" ? [`${key}-01`, `${key}-31`] : null;
+  const range = mode === "hour" ? [key, key] : mode === "day" ? [`${key}-01`, localDate(new Date(+key.slice(0, 4), +key.slice(5, 7), 0, 12))] : null;
   const [data, curve, fire] = await Promise.all([
     getJSON(`/api/history?mode=${mode}&key=${key}`),
     mode === "hour" ? getJSON(`/api/curve?day=${key}`).catch(() => null) : null,
@@ -776,7 +800,6 @@ function initHistory() {
 /* ================= panelen ================= */
 const pan = { day: null, data: null };
 const warnIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20Z"/><path d="M12 10v5M12 18v.01" stroke-linecap="round"/></svg>`;
-const okIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>`;
 const infoIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>`;
 
 async function loadPanels() {
@@ -796,15 +819,13 @@ function drawPanels() {
   const verdict = (cls, icon, title, text) => `<div class="verdict ${cls}">${icon}<div><h2>${title}</h2><p>${text}</p></div></div>`;
   const low = d.panels.filter((p) => p.status === "low");
   const lowText = (p) => (p.reason === "dead" ? `Paneel ${esc(p.name)} leverde (bijna) niets` : `Paneel ${esc(p.name)} bleef achter`);
-  const measurable = d.panels.filter((p) => p.status !== "skip");
-  const pending = d.panels.filter((p) => p.status === "pending");
-  let v;
+  let v = "";
   if (!d.configured) {
     v = verdict("neutral", infoIcon(), "De paneelcontrole staat uit", "Vul de SolarEdge-inloggegevens in om de opbrengst per paneel te zien.");
   } else if (d.open_alerts.length) {
     const a = d.open_alerts;
     v = verdict("bad", warnIcon(),
-      a.length === 1 ? `Zonnepaneel ${esc(a[0].name)} levert te weinig op` : `${a.length} zonnepanelen leveren te weinig op`,
+      a.length === 1 ? `Zonnepaneel ${esc(a[0].name)} ${a[0].deviation != null && a[0].deviation <= -75 ? "levert (bijna) niets op" : "levert te weinig op"}` : `${a.length} zonnepanelen leveren te weinig op`,
       a.map((x) => {
         const p = d.panels.find((q) => q.serial === x.serial);
         return p && p.reason === "dead"
@@ -815,17 +836,13 @@ function drawPanels() {
   } else if (!d.panels.length) {
     v = verdict("neutral", infoIcon(), "Nog geen paneelgegevens",
       d.error ? `Ophalen bij SolarEdge lukt niet: ${esc(d.error)}` : "De gegevens per paneel worden binnen een uur opgehaald.");
-  } else if (!measurable.length) {
-    v = verdict("neutral", infoIcon(), "Te weinig zon om te vergelijken", "Op zo'n donkere dag zeggen kleine verschillen niets. Deze dag telt niet mee.");
+  } else if (d.stale_since && idx === d.days.length - 1) {
+    v = verdict("neutral", infoIcon(), "Geen nieuwe gegevens van de panelen",
+      `De laatste gegevens zijn van ${dayName(d.stale_since.slice(0, 10), { weekday: "long", day: "numeric", month: "long" })}. Zolang dat zo is, kan de app niet zien of een paneel kapot is.`);
   } else if (low.length) {
     v = verdict("neutral", infoIcon(), low.map(lowText).join(", "),
-      `Blijft dit ${d.consecutive_days} zonnige dagen op rij zo, dan krijg je automatisch een mail.`);
-  } else if (pending.length) {
-    v = verdict("neutral", infoIcon(), "Nog te vroeg om de panelen te vergelijken",
-      `Er is vandaag nog te weinig opgewekt voor een eerlijk oordeel. Dat volgt in de loop van de dag; de controle is om ${esc(d.check_time)}.`);
-  } else {
-    v = verdict("good", okIcon(), `Alle ${d.panels.length} panelen werken normaal`, "Geen enkel paneel wijkt opvallend af van de andere.");
-  }
+      `Blijft dit ${d.consecutive_days} zonnige dagen op rij zo, dan krijg je vanzelf een melding.`);
+  }  // niets aan de hand: dan staat er ook niets
   $("#panelVerdict").innerHTML = v;
 
   drawRoof(d);
@@ -855,7 +872,7 @@ function drawPanels() {
     (d.layout && d.layout.length
       ? `Elke avond om ${d.check_time} wordt elk paneel vergeleken met de panelen naast hem in dezelfde rij, die dezelfde ligging hebben. ` +
         `Vaste verschillen, zoals een paneel dat altijd wat schaduw heeft, leert de app vanzelf. Levert een paneel ` +
-        `${d.consecutive_days} zonnige dagen op rij ${nl0.format(d.threshold_pct)}% of meer minder op dan op zijn gewone mindere dagen, dan gaat er een mail uit. `
+        `${d.consecutive_days} zonnige dagen op rij ${nl0.format(d.threshold_pct)}% of meer minder op dan op zijn gewone mindere dagen, dan krijg je een melding. `
       : `Elke avond om ${d.check_time} wordt gekeken of er een paneel is dat (bijna) niets oplevert. `) +
     `Een paneel dat minder dan ${nl0.format(d.dead_share * 100)}% doet van de andere panelen, wordt altijd als kapot gemeld. ` +
     `Donkere dagen tellen verder niet mee.`;
@@ -901,7 +918,7 @@ function drawRoof(d) {
         <span class="wh"><span>${wh}${sub}</span></span><span class="nm">${esc(p.name)}</span></button>`;
     }).join("") + `</div>`;
   }).join("") + `<div class="roof-legend"><span>minder</span><span class="ramp"></span><span>meer opbrengst</span><span><i class="warnkey"></i> wijkt af</span></div>`;
-  wrap.open = false;
+  if (pan.layoutShown !== true) { wrap.open = false; pan.layoutShown = true; }  // daarna blijft hij zoals je hem zet
   roof.querySelectorAll(".pv[data-serial]").forEach((b) => {
     const p = d.panels.find((x) => x.serial === b.dataset.serial);
     const show = (x, y) => { showTip(panelTip(p), x, y); tipOwner = b; };
@@ -990,7 +1007,7 @@ async function renderPush() {
     const denied = Notification.permission === "denied";
     box.innerHTML = `<h3>Meldingen ontvangen</h3>
       <p>Krijg elke ochtend het goedkoopste moment voor de vaatwasser en wasmachine, een seintje als er een zonnepaneel kapot is, en af en toe een leuk record.</p>
-      ${denied ? `<p class="push-msg err">Meldingen zijn geblokkeerd voor deze app. Zet ze aan via Instellingen → Meldingen → Energie, en probeer het opnieuw.</p>` : ""}
+      ${denied ? `<p class="push-msg err">Meldingen zijn geblokkeerd voor deze app. Zet ze aan via Instellingen → Meldingen → ${esc(APP_NAME)}, en probeer het opnieuw.</p>` : ""}
       <div class="btns"><button class="btn" id="pushOn" ${denied ? "disabled" : ""}>Meldingen aanzetten</button></div>
       <div class="push-msg" id="pushMsg"></div>`;
     $("#pushOn").addEventListener("click", async (e) => {
@@ -1139,7 +1156,8 @@ function acCard(u, canControl) {
   const busy = ac.busy.has(u.id);
   const dis = !canControl || busy || !u.online || u.on == null ? "disabled" : "";
   const [cls, text] = acStatus(u);
-  const target = u.target == null ? "–" : `${nl1.format(u.target)} °C`;
+  const shown = acPending[u.id]?.target ?? u.target;  // nog aan het tikken: toon wat er gekozen is
+  const target = shown == null ? "–" : `${nl1.format(shown)} °C`;
   const room = u.room_temp == null ? "–" : `${nl1.format(u.room_temp)} °C`;
   const msg = ac.msg[u.id];
   const sw = canControl
@@ -1678,12 +1696,13 @@ function renderFireDays(days) {
 
 async function saveNote(week, text) {
   hs.editing = null;
+  $("#noteMsg").textContent = "";
   try {
     await postJSON("/api/heatstats/note", { week_start: week, text });
     const w = hs.data.weeks.find((x) => x.week_start === week);
     if (w) w.note = text.trim();
   } catch (e) {
-    gasMsg(`Notitie opslaan lukte niet: ${e.message || e}`, true);
+    $("#noteMsg").textContent = `Notitie opslaan lukte niet: ${e.message || e}`;
   }
   renderHeatStats();
 }
@@ -1922,5 +1941,33 @@ setInterval(() => {
   if (!pan.day || pan.day === last) loadPanels().catch(() => {});
 }, 60000);
 // Airco-tab open: elke 10 seconden de toestand ophalen (de server vraagt de airco's zelf elke minuut uit)
-setInterval(() => { if (!document.hidden && !$("#view-klimaat").hidden && !ac.busy.size && !heat.busy.size && !ac.timerOpen) loadClimate(); }, 10000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pollLive(); });
+setInterval(() => { if (!document.hidden && !$("#view-klimaat").hidden && climateIdle()) loadClimate(); }, 10000);
+
+// Niet verversen terwijl iemand iets invult: dan zou bijvoorbeeld de datumkiezer dichtklappen.
+function climateIdle() {
+  return !ac.busy.size && !heat.busy.size && !ac.timerOpen && !heat.awayOpen;
+}
+
+// De app kan dagen openstaan. Is het intussen een andere dag, dan gaan de schermen die op "vandaag"
+// stonden mee; een dag die je zelf hebt gekozen blijft staan.
+let openDay = localDate();
+function followToday() {
+  const now = localDate();
+  if (now === openDay) return false;
+  const was = openDay;
+  openDay = now;
+  for (const n of [10, 7, 4]) if (hist.key === was.slice(0, n)) { hist.key = now.slice(0, n); break; }
+  if (pan.data && pan.day === pan.data.days[pan.data.days.length - 1]) pan.day = null;
+  $("#exportForm").end.value = now;
+  $("#gasForm").end.max = $("#gasForm").start.max = now;
+  return true;
+}
+setInterval(() => { if (!document.hidden && followToday()) route(); }, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  pollLive(true);
+  const newDay = followToday();
+  const v = location.hash.slice(1).split("/")[0] || "nu";
+  if (newDay || ["nu", "geschiedenis", "panelen", "rapport"].includes(v)) route();
+  else if (v === "klimaat" && climateIdle()) loadClimate();
+});
