@@ -16,10 +16,12 @@ struct ContentView: View {
                 }
                 // Vanzelf opnieuw proberen, bijvoorbeeld als Tailscale net is aangezet. Dit scherm blijft
                 // staan tot het lukt (WebView zet failed dan uit).
-                .task {
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(10))
-                        if !Task.isCancelled && scenePhase == .active { reloadToken += 1 }
+                // Met id: anders houdt de lus de scenePhase van bij het starten vast, en die is dan vaak nog niet actief.
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    while true {
+                        do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                        reloadToken += 1
                     }
                 }
             }
