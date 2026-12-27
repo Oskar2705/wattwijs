@@ -1,0 +1,38 @@
+name: TestFlight
+
+# Alleen met de hand te starten: Actions → TestFlight → Run workflow. Uitleg: ios/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Uploaden naar TestFlight (uit = alleen bouwen, ondertekenen en nakijken)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: testflight
+
+jobs:
+  testflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: brew install xcodegen
+      - run: pip install "PyJWT[crypto]"
+      - name: Bouwen, ondertekenen en uploaden
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IOS_LOCAL_XCCONFIG: ${{ secrets.IOS_LOCAL_XCCONFIG }}
+        run: python3 ios/ci/testflight.py ${{ !inputs.upload && '--no-upload' || '' }}

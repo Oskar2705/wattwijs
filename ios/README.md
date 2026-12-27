@@ -16,7 +16,7 @@ drie maanden een nieuwe.
    vink *Apple Push Notifications service (APNs)* aan → Continue → Register → **Download**. Je krijgt een bestand
    `AuthKey_XXXXXXXXXX.p8`; dat kun je maar één keer downloaden, bewaar het goed. Noteer de **Key ID**.
 2. **Team ID**: developer.apple.com → Membership details.
-3. De **App ID** met Push Notifications maakt Xcode zelf aan bij de eerste keer bouwen (automatische ondertekening).
+3. De **App ID** met Push Notifications wordt vanzelf aangemaakt bij de eerste keer bouwen, via GitHub of in Xcode.
 
 ## 2. Server instellen
 
@@ -30,7 +30,32 @@ APNS_TOPIC=nl.example.wattwijs
 
 `APNS_TOPIC` is precies de bundle-ID uit stap 3. Herstart daarna de server (`docker compose up -d --build`).
 
-## 3. App bouwen op een Mac
+## 3. Bouwen en uploaden via GitHub (zonder eigen Mac)
+
+De taak *TestFlight* bouwt de app op een Mac van GitHub, laat Apple hem ondertekenen en zet hem in TestFlight.
+
+Eenmalig:
+
+1. App Store Connect → Users and Access → Integrations → App Store Connect API → **Team Keys** → **+**, met toegang
+   **Admin** (nodig om te ondertekenen). Download het `.p8`-bestand; dat kan maar één keer. Dit is een andere sleutel
+   dan die voor meldingen.
+2. GitHub → Settings → Secrets and variables → Actions → **New repository secret**, vier keer:
+
+   | Naam | Inhoud |
+   |---|---|
+   | `ASC_KEY_P8` | de hele tekst van het `.p8`-bestand |
+   | `ASC_KEY_ID` | de Key ID van die sleutel |
+   | `ASC_ISSUER_ID` | de Issuer ID, boven de lijst met sleutels |
+   | `IOS_LOCAL_XCCONFIG` | `APP_DISPLAY_NAME`, `WATTWIJS_BUNDLE_ID` en `WATTWIJS_URL`, zoals in `Local.xcconfig.example` (het Team ID is niet nodig) |
+
+3. Start de taak één keer met *Uploaden* uit. Die maakt de bundle-ID's aan, met meldingen aan, en controleert het
+   ondertekenen.
+4. App Store Connect → Apps → **+** → New App, met die bundle-ID.
+
+Daarna, voor elke build: Actions → **TestFlight** → Run workflow. Het buildnummer gaat vanzelf omhoog. De builds zijn
+alleen voor interne testers. Ga verder bij stap 5.3.
+
+## 4. Of: bouwen op je eigen Mac
 
 Nodig: Xcode 26 of nieuwer (oudere versies accepteert Apple niet meer voor TestFlight) en [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
@@ -46,10 +71,10 @@ testomgeving; de server weet dat, want de app geeft het zelf door.
 
 Na het aanpassen van `project.yml` of het toevoegen van bestanden: opnieuw `xcodegen` draaien.
 
-## 4. Via TestFlight naar de telefoon
+## 5. Via TestFlight naar de telefoon
 
 1. App Store Connect → Apps → **+** → New App, met dezelfde bundle-ID (de App Store-pagina hoef je niet in te vullen).
-2. In Xcode: kies *Any iOS Device* → Product → **Archive** → Distribute App → **TestFlight & App Store** → Upload.
+2. Op een eigen Mac, in Xcode: kies *Any iOS Device* → Product → **Archive** → Distribute App → **TestFlight & App Store** → Upload.
    Verhoog `CURRENT_PROJECT_VERSION` in `project.yml` bij elke nieuwe upload.
 3. App Store Connect → TestFlight → **Internal Testing**: maak een groep en voeg de tester toe. Een interne tester moet
    gebruiker zijn in App Store Connect (Users and Access → **+**, bijvoorbeeld met de rol *Customer Support*);

@@ -7,19 +7,15 @@ on:
   pull_request:
     paths: ["ios/**", ".github/workflows/ios.yml"]
 
+permissions:
+  contents: read
+
 jobs:
-  # Controleert alleen of de app en de widget bouwen; ondertekenen en uploaden gebeurt op een eigen Mac.
+  # Controleert of de app en de widget bouwen, zonder sleutels. Uitbrengen gaat via testflight.yml.
   build:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
       - run: brew install xcodegen
-      - run: xcodegen
-        working-directory: ios
-      - name: Bouwen zonder ondertekening
-        working-directory: ios
-        run: >
-          xcodebuild build -project Wattwijs.xcodeproj -scheme Wattwijs
-          -configuration Release -destination 'generic/platform=iOS'
-          CODE_SIGNING_ALLOWED=NO
+      - run: python3 ios/ci/testflight.py --archive-only
