@@ -1,12 +1,14 @@
 # Wattwijs – notes for coding agents
 
-Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS front end in `app/static/` (no build step, no framework), SQLite in `DATA_DIR`.
+Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS front end in `app/static/` (no build step, no framework), SQLite in `DATA_DIR`. The iPhone app in `ios/` is a thin shell around the same web app.
 
 ## Layout
 - `app/integrations/` – one file per device brand, registered with `@register(role, key, ...)`. Roles: grid, battery, solar, heatpump, aircon, heating (live `run(src)` loops) and panels, prices (providers). Template: `_template.py`. Selection: `<ROLE>_INTEGRATION`, otherwise inferred from legacy env vars in `integrations.selected()`.
 - `app/state.py` – live snapshot; house = grid + solar + battery AC output.
 - `app/panels.py` – per-panel check (compare with neighbours in the same row of `PANEL_LAYOUT`).
 - `app/prices.py`, `app/notifier.py`, `app/push.py`, `app/exportwatch.py` – prices/costs, push messages, Web Push, export push.
+- `app/apns.py` – push to the iOS app through Apple (APNs); the web app uses Web Push. Both share the subscription table and per-type settings in `app/push.py`.
+- `ios/` – iOS app and widget, see below.
 - tado allows 100 API requests a day without Auto-Assist: keep polling sparse and don't refetch after commands.
 - `tests/` – pytest, recorded device responses. Run `pytest -q`.
 
@@ -22,4 +24,33 @@ Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS
 pip install -r requirements.txt pytest
 DEMO=1 DATA_DIR=./data uvicorn app.main:app --reload
 ```
-Deploy: `git pull && docker compose up -d --build` (keeps `.env` and `data/`).
+
+## iOS app (`ios/`)
+SwiftUI, iOS 17+, iPhone only. Full setup guide: `ios/README.md`.
+- `App/` – `WKWebView` that loads the server address, plus push registration and an offline screen. `Widget/` – home screen widget. `Shared/` – code used by both.
+- The Xcode project is generated: edit `project.yml`, never `*.xcodeproj` (git-ignored), and run `xcodegen` after changing it or adding files.
+- Own name, bundle ID, Team ID and server address go in `ios/Local.xcconfig` (git-ignored). `Config.xcconfig` keeps neutral defaults.
+- Installed apps lag behind the server, so keep these compatible with older builds:
+  - page ↔ app: `window.feithNative`, the `feith` message handler (`enablePush`, `disablePush`) and the `feith-native-push` event (`PushManager.swift`, `renderPushNative` in `app.js`);
+  - `POST /api/push/apns`;
+  - the `/api/live` fields the widget reads (`Shared/LiveData.swift`).
+- The app and widget send no login, so they don't work with `BASIC_AUTH_USER` set. Protect the server another way, such as Tailscale.
+- Building needs a Mac with Xcode 16+. CI only runs pytest and the Docker build, so say so when a Swift change has not been built.
+
+## Roll out
+Never roll out, upload a build or change `.env` unless the user asks.
+
+**Web app and server** (`app/`): no app build needed, but every phone gets the change at once. TestFlight does not protect against a mistake here.
+1. `pytest -q`, and check the change with `DEMO=1`.
+2. Merge to `main` once CI is green.
+3. In the checkout on the machine that runs the container: `git pull && docker compose up -d --build` (keeps `.env` and `data/`).
+4. Check `/healthz`, `docker compose logs`, and the sources in the app's footer.
+
+**iOS app** (`ios/`): only for changes in `ios/`, or when the current build nears 90 days (TestFlight builds expire).
+1. If the build needs a server change, roll out the server first.
+2. Raise `CURRENT_PROJECT_VERSION` in `project.yml` for every upload, then run `xcodegen`.
+3. On the Mac: Product → Archive → Distribute App → TestFlight.
+4. Test on the maintainer's own iPhone first: opening the app, a notification, the widget.
+5. Only then give the build to the other testers. This needs two internal TestFlight groups; create the second one **without** "Enable automatic distribution" and add the tested build by hand. With one automatic group, everyone gets an untested build.
+
+Push to the app needs `data/apns.p8` and `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_TOPIC` (= the bundle ID) in `.env`. Builds run from Xcode use Apple's sandbox, TestFlight builds use production; the app reports which. Never commit the key.
