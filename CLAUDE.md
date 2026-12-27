@@ -37,7 +37,7 @@ SwiftUI, iOS 17+, iPhone only. Full setup guide: `ios/README.md`.
   - `POST /api/push/apns`;
   - the `/api/live` fields the widget reads (`Shared/LiveData.swift`).
 - The app and widget send no login, so they don't work with `BASIC_AUTH_USER` set. Protect the server another way, such as Tailscale.
-- Building needs a Mac with Xcode 26+ (Apple refuses uploads from older versions). CI compiles the app and widget unsigned when `ios/` changes (`.github/workflows/ios.yml`). The manual *TestFlight* workflow (`testflight.yml`, `ios/ci/testflight.py`) builds, signs and uploads on a GitHub Mac, with the App Store Connect key from the repository secrets. Its logs are public: never print settings or full xcodebuild output, and never keep the signed app as an artifact. Push and the widget can only be fully tested on a real iPhone.
+- Building needs a Mac with Xcode 26+ (Apple refuses uploads from older versions). CI compiles the app and widget unsigned on pull requests that change `ios/` (`.github/workflows/ios.yml`). The manual *TestFlight* workflow (`testflight.yml`, `ios/ci/testflight.py`) builds, signs and uploads on a GitHub Mac, with the App Store Connect key from the repository secrets. Its logs are public: never print settings or full xcodebuild output, and never keep the signed app as an artifact. Push and the widget can only be fully tested on a real iPhone.
 
 ## Roll out
 Never roll out, upload a build or change `.env` unless the user asks.
@@ -45,8 +45,11 @@ Never roll out, upload a build or change `.env` unless the user asks.
 **Web app and server** (`app/`): no app build needed, but every phone gets the change at once. TestFlight does not protect against a mistake here.
 1. `pytest -q`, and check the change with `DEMO=1`.
 2. Merge to `main` once CI is green.
-3. From your own PC, log in over SSH (through Tailscale) on the Raspberry Pi that runs the container: `ssh <user>@<pi>`. The image is built there. In the checkout on the Pi: `git pull && docker compose up -d --build` (keeps `.env` and `data/`).
-4. Check `/healthz`, `docker compose logs`, and the sources in the app's footer.
+3. On the Raspberry Pi that runs the container, over SSH from your own PC (through Tailscale): `ssh <user>@<pi> wattwijs/uitrol.sh`. It pulls `main`, builds the image on the Pi while the old version keeps running, checks that the app starts and lists the sources. If the build or the start fails, it puts the old version back. `.env` and `data/` stay as they are.
+4. Read the last lines: `GELUKT`, `NIETS NIEUWS` or `MISLUKT`. The script only checks that the app starts, so look at the changed screen yourself too.
+5. Something wrong after all? `uitrol.sh terug` puts back the version from before the last rollout, without a rebuild. Fix or revert `main` before the next rollout, or the same version comes back.
+
+After a change in `.env`, run `docker compose up -d` instead; the script only acts on new commits.
 
 **iOS app** (`ios/`): only for changes in `ios/`, or when the current build nears 90 days (TestFlight builds expire).
 1. If the build needs a server change, roll out the server first.

@@ -1,11 +1,14 @@
 name: iOS
 
 on:
-  push:
-    branches: [main]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+  # Niet nog eens na het samenvoegen: de TestFlight-taak bouwt main zelf.
   pull_request:
     paths: ["ios/**", ".github/workflows/ios.yml"]
+
+# Een nieuwe push naar dezelfde pull request breekt de vorige bouw af, zodat er geen Mac bezet blijft.
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
