@@ -11,6 +11,9 @@ NU_IMAGE=wattwijs-nu:latest          # wat er draaide toen deze uitrol begon
 VORIGE_IMAGE=wattwijs-vorige:latest  # van voor de laatste geslaagde uitrol, voor 'terug'
 WACHT=${WACHT:-90}  # seconden waarin de app moet starten
 
+# Zonder tijdstempels in de image geeft bouwen zonder wijzigingen steeds hetzelfde image-ID.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+
 meld() { printf '%s\n' "$*"; }
 stop() { meld "MISLUKT: $*"; exit 1; }
 
@@ -46,6 +49,19 @@ for naam, s in bronnen.items():
 PY
 }
 
+# bewaar <container>: geeft de image van de draaiende container een naam, zodat hij niet verdwijnt.
+bewaar() {
+  docker tag "$(docker inspect -f '{{.Image}}' "$1")" "$NU_IMAGE" 2>/dev/null && return 0
+  # Wie los heeft gebouwd zonder wijzigingen, heeft dezelfde inhoud onder een nieuw ID. Het oude ID bestaat
+  # dan niet meer. Vergelijk daarom de inhoud, via een tijdelijke container die niet start.
+  local proef nu nieuw
+  proef=$(docker create "$image") || return 1
+  nu=$(docker inspect -f '{{.ImageManifestDescriptor.digest}}' "$1" 2>/dev/null)
+  nieuw=$(docker inspect -f '{{.ImageManifestDescriptor.digest}}' "$proef" 2>/dev/null)
+  docker rm -v "$proef" >/dev/null
+  [ -n "$nu" ] && [ "$nu" = "$nieuw" ] && docker tag "$image" "$NU_IMAGE"
+}
+
 # zet_terug <commit> <image>: code en image terug, zonder opnieuw te bouwen.
 zet_terug() {
   git reset -q --keep "$1" || return 1
@@ -76,7 +92,7 @@ main() {
   nieuw=$(git rev-parse FETCH_HEAD)
   draait=$(docker compose ps -q "$SERVICE")
   if [ -n "$draait" ]; then
-    docker tag "$(docker inspect -f '{{.Image}}' "$draait")" "$NU_IMAGE" || stop "de draaiende versie is niet te bewaren."
+    bewaar "$draait" || stop "de draaiende versie is niet te bewaren. Er is niets veranderd."
   fi
 
   git merge -q --ff-only "$nieuw" || stop "deze map loopt niet gelijk met GitHub. Er is niets veranderd."
