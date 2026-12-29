@@ -363,11 +363,11 @@ function renderLive(d) {
     `<div class="tile${hero ? " hero" : ""}"><div class="k">${c ? `<i style="--c:${c}"></i>` : ""}${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
   const kwh = (wh) => `${fmtKwh(wh, false)}<small>kWh</small>`;
   $("#today").innerHTML = [
-    tile("Zelf voorzien", "", t.self_sufficiency == null ? "–" : `${nl0.format(t.self_sufficiency)}<small>%</small>`, "van het verbruik kwam van eigen zon of batterij", true),
+    tile("Zelf voorzien", "", t.self_sufficiency == null ? "–" : `${nl0.format(t.self_sufficiency)}<small>%</small>`, "van het verbruik kwam van eigen zon", true),
     tile("Opgewekt", COLORS.sun, kwh(t.solar_wh)),
-    tile("Verbruikt", COLORS.house, kwh(t.house_wh), hasAc && t.aircon_wh >= 50 ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : ""),
+    tile("Verbruikt", COLORS.house, kwh(t.house_wh), [hasAc && t.aircon_wh >= 50 ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : "", t.charge_wh >= 50 ? "laden van de batterij telt niet mee" : ""].filter(Boolean).join("; ")),
     tile("Warmtepomp", COLORS.hp, kwh(t.heatpump_wh)),
-    tile("Van het net", COLORS.grid, kwh(t.import_wh)),
+    tile("Van het net", COLORS.grid, kwh(t.import_wh), t.grid_to_batt_wh >= 50 ? `waarvan ${fmtKwh(t.grid_to_batt_wh)} in de batterij` : ""),
     tile("Teruggeleverd", COLORS.grid, kwh(t.export_wh)),
     n.battery_configured
       ? tile("Batterij geladen", COLORS.batt, kwh(t.charge_wh), `ontladen ${fmtKwh(t.discharge_wh)}`)

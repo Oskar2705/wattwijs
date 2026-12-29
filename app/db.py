@@ -36,11 +36,15 @@ def consumption_wh(t: dict[str, Any]) -> float:
 
 
 def self_sufficiency(t: dict[str, Any], min_wh: float = 50.0) -> float | None:
-    """Deel van het verbruik dat niet van het net kwam, in procent."""
+    """Deel van het verbruik dat de eigen zon dekte (direct of via de batterij), in procent.
+
+    Bewust niet 1 - afname / verbruik: een batterij die 's nachts van het net laadt en overdag levert zou
+    dan als eigen stroom tellen. Zonder batterij geven beide hetzelfde getal."""
     house = consumption_wh(t)
     if house <= min_wh:
         return None
-    return max(0.0, min(1.0, 1 - float(t.get("import_wh") or 0.0) / house)) * 100
+    own = float(t.get("solar_wh") or 0.0) - float(t.get("export_wh") or 0.0)
+    return max(0.0, min(1.0, own / house)) * 100
 
 
 SCHEMA = f"""

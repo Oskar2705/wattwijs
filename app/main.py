@@ -262,12 +262,14 @@ def live() -> dict[str, Any]:
     t = db.totals_for_day(today().isoformat())
     for k, v in recorder.recorder.pending_energy().items():
         t[k] = (t.get(k) or 0.0) + v
+    # Laden is geen verbruik, maar zit wel in de afname van het net: laat zien hoeveel.
+    to_batt = db.solar_split(today().isoformat())["grid_to_batt_wh"] if t.get("charge_wh") else 0.0
     return {
         "now": snap,
         "price": prices.price_info() if SELECTED.get("prices") else None,
         "price_error": (db.get_kv("price_error") or None) if SELECTED.get("prices") else None,
         "contract_start": config.contract_start,
-        "today": _with_ratios(t),
+        "today": {**_with_ratios(t), "grid_to_batt_wh": round(to_batt, 1)},
         "sources": {k: s.status() for k, s in state.sources().items()},
         "solar_asleep": state.solar.configured and not state.solar.fresh() and daylight.is_dark(time.time()),
         "version": ASSET_VERSION,  # een open app herlaadt zichzelf als er een nieuwe versie draait
