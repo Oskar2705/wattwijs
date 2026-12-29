@@ -72,7 +72,7 @@ struct LiveWidgetView: View {
         return GeometryReader { geo in
             // De letters groeien en krimpen mee met de breedte, zodat alle regels even groot blijven en niets
             // wordt afgekapt. 306 is de breedte binnen de marges op een iPhone van 6,1 inch.
-            let scale = min(geo.size.width / 306, 1.08)
+            let scale = min(max(geo.size.width / 306, 0.5), 1.08)
             HStack(spacing: 16) {
                 Group {
                     if battery { todayWithBattery(s, scale) } else { today(s) }
