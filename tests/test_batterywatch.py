@@ -14,6 +14,7 @@ from app.db import DB
 from app.integrations import aecc
 from app.state import Source, state
 
+B = Battery()
 T0 = int(datetime(2027, 1, 12, 0, 0, tzinfo=config.tz).timestamp())
 AI = {"3000": "1", "3003": "1,00:00,05:59,0,5500,1,0,0,0,85,10", "3020": "3", "3021": "1", "3022": "1", "3030": "0"}
 
@@ -244,24 +245,38 @@ def test_cloudier_than_forecast_corrects_the_rest_of_today():
     assert batterycontrol.sun_correction(rad, cal, {}, h0) == 1.0  # 's ochtends vroeg nog niets te vergelijken
 
 
-def test_planned_waiting_for_a_better_moment_is_kept(rig, monkeypatch):
-    """Zon over, maar vanmiddag kost terugleveren geld: het plan houdt de batterij bewust leeg tot dan."""
+def test_sun_goes_before_price(rig, monkeypatch):
+    """Zon over gaat altijd de batterij in: ook bij dure stroom, en ook als wachten iets meer zou opleveren."""
+    dear_noon = slots(lambda h: 0.45 if 10 <= h < 16 else 0.12, net=lambda h: -400 if 11 <= h < 15 else 80)
+    later = slots(lambda h: 0.25 if h < 12 or h >= 16 else 0.05, net=lambda h: -500 if 9 <= h < 16 else 60)
+    for i, s in enumerate(later):
+        s["export"] = -0.10 if 48 <= i < 64 else 0.12  # vanmiddag kost terugleveren geld
+    flicker = slots(lambda h: 0.2 if h < 8 else 0.4, net=lambda h: -100 if int(h * 4) % 3 == 0 else 90)
+    for day in (dear_noon, later, flicker):
+        for soc in (10, 40, 60, 90):
+            p = batteryplan.plan(day, soc, B)["slots"]
+            assert all(s["action"] != "hold" for s in p if s["net_wh"] < 0)
+            for before, s in zip([soc] + [x["soc"] for x in p], p):
+                assert s["net_wh"] >= 0 or s["soc"] > before or s["soc"] >= 99.9  # het laadniveau stijgt
+
+
+def test_unexpected_sun_is_stored_and_does_not_flap(rig, monkeypatch):
     monkeypatch.setattr(config, "battery_control", "aan")
-    day = slots(lambda h: 0.25 if h < 12 or h >= 16 else 0.05, net=lambda h: -500 if 9 <= h < 16 else 60)
-    for i, s in enumerate(day):
-        s["export"] = -0.10 if 48 <= i < 64 else 0.12
-    p = batteryplan.plan(day, 60, Battery(charge_w=2000))
-    at10 = p["slots"][40]
-    assert at10["action"] == "hold" and at10["net_wh"] < 0
     c = batterycontrol.controller
-    c.plan = p
-    now = at10["ts"] + 5
-    rig.src.values.update(soc=60, grid_w=-1900, battery_ac_w=0, battery_w=0)
-    rig.src.updated = now
-    assert c.wanted(now) == "hold"
-    assert "wacht nu met laden" in batterycontrol.explain("hold", p["slots"][40:], now, False, "aan")
-    at10["net_wh"] = 50.0  # onverwachte zon: wel meteen opslaan
-    assert c.wanted(now) == "auto"
+    c.plan = {"slots": [{**s, "action": "hold", "soc": 50.0} for s in slots(lambda h: 0.45)]}
+
+    def want(now, grid, ac):
+        rig.src.values.update(soc=50, grid_w=grid, battery_ac_w=ac, battery_w=-ac)
+        rig.src.updated = now
+        return c.wanted(now)
+
+    assert want(T0 + 5, 300, 0) == "hold"
+    assert want(T0 + 20, -900, 0) == "auto"
+    assert want(T0 + QUARTER + 5, 0, -900) == "auto"  # nieuw kwartier: de batterij slaat de zon op, dus dat blijft zo
+    text = c.view(T0 + QUARTER + 5)
+    c.sent = "auto"
+    assert "wat stroom ook kost" in c.view(T0 + QUARTER + 5)["text"], text
+    assert want(T0 + 2 * QUARTER + 5, 300, 0) == "hold"  # zon weg
 
 
 def test_more_sun_than_the_charge_command_takes(rig, monkeypatch):
@@ -270,3 +285,11 @@ def test_more_sun_than_the_charge_command_takes(rig, monkeypatch):
     rig.src.values.update(soc=50, grid_w=-1200, battery_ac_w=-800, battery_w=800)
     rig.src.updated = T0
     assert c.wanted(T0 + 5) == "auto"
+
+
+def test_charging_goes_on_when_the_command_takes_all_the_sun(rig):
+    c = batterycontrol.controller
+    c.plan = {"slots": [{**s, "action": "charge"} for s in slots(lambda h: 0.2)]}
+    rig.src.values.update(soc=50, grid_w=300, battery_ac_w=-800, battery_w=800)
+    rig.src.updated = T0
+    assert c.wanted(T0 + 5) == "charge"
