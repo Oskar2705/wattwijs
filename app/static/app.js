@@ -274,9 +274,12 @@ function renderLive(d) {
   $("#v-sun").textContent = fmtW(n.solar_w);
   $("#v-grid").textContent = n.grid_w == null ? "–" : `${fmtW(n.grid_w)} ${n.grid_w < -15 ? "terug" : n.grid_w > 15 ? "af" : ""}`.trim();
   $("#v-house").textContent = fmtW(n.house_w);
-  $("#v-batt").textContent = !n.battery_configured ? "uit" : n.soc == null ? "–" : `${nl0.format(n.soc)}%`;
-  $("#v-battW").textContent = !n.battery_configured || n.battery_w == null ? ""
-    : n.battery_w > 25 ? `laadt ${fmtW(n.battery_w)}` : n.battery_w < -25 ? `levert ${fmtW(n.battery_w)}` : "staat stil";
+  // Net als bij de andere bolletjes staat het vermogen groot; daaronder wat hij doet en hoe vol hij is.
+  const bw = n.battery_w == null || Math.abs(n.battery_w) > 25 ? n.battery_w : 0;
+  const full = n.soc == null ? "" : `${pct(n.soc)} vol`;
+  $("#v-batt").textContent = !n.battery_configured ? "uit" : fmtW(bw);
+  $("#v-battSub").textContent = !n.battery_configured || n.battery_w == null ? ""
+    : [bw > 0 ? "laadt" : bw < 0 ? "levert" : "", full].filter(Boolean).join(", ");
   $("#v-hp").textContent = fmtW(n.heatpump_w);
   const hasAc = !!n.aircon_configured;
   const flow = $("#flow");
@@ -360,11 +363,11 @@ function renderLive(d) {
     `<div class="tile${hero ? " hero" : ""}"><div class="k">${c ? `<i style="--c:${c}"></i>` : ""}${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
   const kwh = (wh) => `${fmtKwh(wh, false)}<small>kWh</small>`;
   $("#today").innerHTML = [
-    tile("Zelf voorzien", "", t.self_sufficiency == null ? "–" : `${nl0.format(t.self_sufficiency)}<small>%</small>`, "van het verbruik kwam van eigen zon of batterij", true),
+    tile("Zelf voorzien", "", t.self_sufficiency == null ? "–" : `${nl0.format(t.self_sufficiency)}<small>%</small>`, "van het verbruik kwam van eigen zon", true),
     tile("Opgewekt", COLORS.sun, kwh(t.solar_wh)),
-    tile("Verbruikt", COLORS.house, kwh(t.house_wh), hasAc && t.aircon_wh >= 50 ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : ""),
+    tile("Verbruikt", COLORS.house, kwh(t.house_wh), [hasAc && t.aircon_wh >= 50 ? `waarvan airco's ≈ ${fmtKwh(t.aircon_wh)}` : "", t.charge_wh >= 50 ? "laden van de batterij telt niet mee" : ""].filter(Boolean).join("; ")),
     tile("Warmtepomp", COLORS.hp, kwh(t.heatpump_wh)),
-    tile("Van het net", COLORS.grid, kwh(t.import_wh)),
+    tile("Van het net", COLORS.grid, kwh(t.import_wh), t.grid_to_batt_wh >= 50 ? `waarvan ${fmtKwh(t.grid_to_batt_wh)} in de batterij` : ""),
     tile("Teruggeleverd", COLORS.grid, kwh(t.export_wh)),
     n.battery_configured
       ? tile("Batterij geladen", COLORS.batt, kwh(t.charge_wh), `ontladen ${fmtKwh(t.discharge_wh)}`)

@@ -375,15 +375,15 @@ def build_weekly(day: date) -> tuple[str, str] | None:
             (s.isoformat(), e.isoformat()),
         )[0]
         r = {k: (v or 0.0) for k, v in r.items()}
-        return {"s": r["solar_wh"], "h": consumption_wh(r), "i": r["import_wh"], "n": r["n"]}
+        return {"s": r["solar_wh"], "h": consumption_wh(r), "own": self_sufficiency(r), "n": r["n"]}
 
     w = week(start, day)
     if w["n"] < 5 * 1440:  # minstens 5 dagen gemeten
         return None
     prev = week(start - timedelta(days=7), start - timedelta(days=1))
     lines = [f"Opgewekt {kwh(w['s'])}, verbruikt {kwh(w['h'])}."]
-    if w["h"] > 0:
-        lines.append(f"{max(0.0, 1 - w['i'] / w['h']) * 100:.0f}% kwam van eigen zon of batterij.")
+    if w["own"] is not None:
+        lines.append(f"{w['own']:.0f}% kwam van eigen zon.")
     if prev["n"] >= 6 * 1440 and prev["s"] > 0:  # vorige week bijna compleet
         diff = (w["s"] - prev["s"]) / prev["s"] * 100
         if abs(diff) < 3:

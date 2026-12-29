@@ -373,3 +373,15 @@ def test_alert_follows_replaced_optimizer():
     day("2028-12-24", 90.0, new)
     assert asyncio.run(P.run_check("2028-12-24")) == ["Zonnepaneel 3.1.3 werkt weer normaal"]
     assert not [a for a in db.open_alerts() if a["name"] == "3.1.3"]
+
+
+def test_grid_power_through_the_battery_is_not_own_power():
+    from app.db import consumption_wh, self_sufficiency
+
+    # Een winterdag: 's nachts van het net geladen, overdag geleverd, vrijwel geen zon.
+    t = {"import_wh": 11098, "export_wh": 113, "solar_wh": 762, "charge_wh": 2127, "discharge_wh": 4236, "house_wh": 13856}
+    assert round(consumption_wh(t)) == 13856  # laden telt niet als verbruik
+    assert round(self_sufficiency(t)) == 5
+    # Zonder batterij blijft het getal zoals het was: 1 - afname / verbruik.
+    t = {"import_wh": 6000, "export_wh": 1000, "solar_wh": 5000, "house_wh": 10000}
+    assert round(self_sufficiency(t)) == 40
