@@ -84,7 +84,12 @@ enum Fmt {
     }
 
     static func kwh(_ wh: Double?) -> String {
+        wh == nil ? "–" : kwhNumber(wh) + " kWh"
+    }
+
+    /// Alleen het getal, voor als de eenheid er apart achter staat.
+    static func kwhNumber(_ wh: Double?) -> String {
         guard let wh else { return "–" }
-        return (wh / 1000).formatted(.number.precision(.fractionLength(1)).locale(nl)) + " kWh"
+        return (wh / 1000).formatted(.number.precision(.fractionLength(1)).locale(nl))
     }
 }

@@ -67,26 +67,88 @@ struct LiveWidgetView: View {
     }
 
     private func medium(_ s: LiveSnapshot) -> some View {
-        HStack(spacing: 16) {
-            today(s)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
-            VStack(alignment: .leading, spacing: 0) {
-                header(entry.stale ? "Laatste stand" : "Nu")
-                Spacer(minLength: 2)
-                row("sun.max.fill", .widgetSun, "Zon", Fmt.power(s.solarW))
-                Spacer(minLength: 2)
-                row("house.fill", .widgetHouse, "Huis", Fmt.power(s.houseW))
-                Spacer(minLength: 2)
-                if s.hasBattery == true {
-                    batteryRow(s)
-                    Spacer(minLength: 2)
+        // Met een batterij staan er links drie regels met het cijfer ernaast; die hebben meer breedte nodig.
+        let battery = s.hasBattery == true
+        return GeometryReader { geo in
+            // De letters groeien en krimpen mee met de breedte, zodat alle regels even groot blijven en niets
+            // wordt afgekapt. 306 is de breedte binnen de marges op een iPhone van 6,1 inch.
+            let scale = min(max(geo.size.width / 306, 0.5), 1.08)
+            HStack(spacing: 16) {
+                Group {
+                    if battery { todayWithBattery(s, scale) } else { today(s) }
                 }
-                row("eurosign.circle", .primary, "Stroom", Fmt.cents(s.priceNow))
-                Spacer(minLength: 2)
-                row("thermometer.medium", .primary, "Kamer", Fmt.temp(s.roomTemp))
+                .frame(width: max((geo.size.width - 33) * (battery ? 0.565 : 0.5), 0))
+                Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
+                current(s, (battery ? 13 : 14) * scale)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func current(_ s: LiveSnapshot, _ size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(entry.stale ? "Laatste stand" : "Nu")
+            Spacer(minLength: 2)
+            row("sun.max.fill", .widgetSun, "Zon", Fmt.power(s.solarW), size)
+            Spacer(minLength: 2)
+            row("house.fill", .widgetHouse, "Huis", Fmt.power(s.houseW), size)
+            Spacer(minLength: 2)
+            row("eurosign.circle", .primary, "Stroom", Fmt.cents(s.priceNow), size)
+            Spacer(minLength: 2)
+            row("thermometer.medium", .primary, "Kamer", Fmt.temp(s.roomTemp), size)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Opgewekt, verbruikt en hoe vol de batterij is. De groene balk is vol bij 100%.
+    private func todayWithBattery(_ s: LiveSnapshot, _ scale: CGFloat) -> some View {
+        let top = max(s.todaySolarWh ?? 0, s.todayHouseWh ?? 0)
+        return VStack(alignment: .leading, spacing: 0) {
+            todayHeader(s)
+            Spacer(minLength: 2)
+            line("sun.max.fill", .widgetSun, "Opgewekt", Fmt.kwhNumber(s.todaySolarWh),
+                 s.todaySolarWh == nil ? nil : "kWh", part(s.todaySolarWh, top), scale)
+            Spacer(minLength: 2)
+            line("house.fill", .widgetHouse, "Verbruikt", Fmt.kwhNumber(s.todayHouseWh),
+                 s.todayHouseWh == nil ? nil : "kWh", part(s.todayHouseWh, top), scale)
+            Spacer(minLength: 2)
+            batteryLine(s, scale)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func batteryLine(_ s: LiveSnapshot, _ scale: CGFloat) -> some View {
+        // Zelfde grens als in de webapp. Bij oude cijfers weten we niet wat de batterij nu doet.
+        let power = entry.stale ? 0 : (s.batteryW ?? 0)
+        let charging = power > 25
+        let label = charging ? "Batterij laadt" : power < -25 ? "Batterij levert" : "Batterij"
+        let step = Int(((s.batterySoc ?? 0) / 25).rounded()) * 25
+        return line(charging ? "bolt.fill" : "battery.\(min(max(step, 0), 100))", .widgetBattery, label,
+                    Fmt.percent(s.batterySoc), nil, part(s.batterySoc, 100), scale, upright: !charging)
+    }
+
+    private func line(_ icon: String, _ color: Color, _ label: String, _ value: String, _ unit: String?,
+                      _ part: Double, _ scale: CGFloat, upright: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 0) {
+                symbol(icon, color, upright: upright)
+                Text(label).foregroundStyle(.secondary).padding(.leading, 4)
+                Spacer(minLength: 4)
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(value).font(.system(size: 17 * scale, weight: .bold)).monospacedDigit()
+                    if let unit { Text(unit).font(.system(size: 12 * scale, weight: .semibold)).foregroundStyle(.secondary) }
+                }
+                .layoutPriority(1)
+            }
+            .font(.system(size: 13 * scale))
+            bar(part, color)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func part(_ value: Double?, _ top: Double) -> Double {
+        top > 0 ? min(max(value ?? 0, 0) / top, 1) : 0
     }
 
     /// Opgewekt en verbruikt vandaag. De langste balk is vol, de andere staat in verhouding.
@@ -96,11 +158,7 @@ struct LiveWidgetView: View {
         return ViewThatFits(in: .vertical) {
             ForEach([24, 21, 18] as [CGFloat], id: \.self) { size in
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 4) {
-                        header(dayName(s))
-                        Spacer(minLength: 2)
-                        if entry.stale { staleMark(s) }
-                    }
+                    todayHeader(s)
                     Spacer(minLength: 2)
                     total("sun.max.fill", .widgetSun, "Opgewekt", s.todaySolarWh, top, size)
                     Spacer(minLength: 2)
@@ -109,6 +167,14 @@ struct LiveWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func todayHeader(_ s: LiveSnapshot) -> some View {
+        HStack(spacing: 4) {
+            header(dayName(s))
+            Spacer(minLength: 2)
+            if entry.stale { staleMark(s) }
+        }
     }
 
     private func total(_ icon: String, _ color: Color, _ label: String, _ wh: Double?, _ top: Double,
@@ -122,7 +188,7 @@ struct LiveWidgetView: View {
             Text(Fmt.kwh(wh))
                 .font(.system(size: size, weight: .bold))
                 .monospacedDigit()
-            bar(top > 0 ? max(wh ?? 0, 0) / top : 0, color).padding(.top, 2)
+            bar(part(wh, top), color).padding(.top, 2)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
@@ -140,29 +206,24 @@ struct LiveWidgetView: View {
         .accessibilityHidden(true)
     }
 
-    /// Alleen als er een batterij is aangesloten: hoe vol hij is, met een bliksem terwijl hij laadt.
-    private func batteryRow(_ s: LiveSnapshot) -> some View {
-        let charging = (s.batteryW ?? 0) > 25  // zelfde grens als in de webapp
-        let step = Int(((s.batterySoc ?? 0) / 25).rounded()) * 25
-        return row(charging ? "bolt.fill" : "battery.\(min(max(step, 0), 100))", .widgetBattery, "Batterij",
-                   Fmt.percent(s.batterySoc), upright: !charging)
-            .accessibilityLabel(Text("Batterij \(Fmt.percent(s.batterySoc)) vol\(charging ? ", laadt" : "")"))
+    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String,
+                     _ size: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            symbol(icon, color)
+            Text(label).foregroundStyle(.secondary).padding(.leading, 4)
+            Spacer(minLength: 4)
+            Text(value).bold().monospacedDigit().layoutPriority(1)
+        }
+        .font(.system(size: size))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .accessibilityElement(children: .combine)
     }
 
-    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String,
-                     upright: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            // Een liggende batterij is breder dan de andere tekens; rechtop past hij, net als in de webapp.
-            Image(systemName: icon).foregroundStyle(color)
-                .rotationEffect(.degrees(upright ? -90 : 0)).frame(width: 17, height: 17)
-            Text(label).foregroundStyle(.secondary)
-            Spacer(minLength: 2)
-            Text(value).bold().monospacedDigit()
-        }
-        .font(.system(size: 14))
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .accessibilityElement(children: .combine)
+    /// Een liggende batterij is breder dan de andere tekens; rechtop past hij, net als in de webapp.
+    private func symbol(_ icon: String, _ color: Color, upright: Bool = false) -> some View {
+        Image(systemName: icon).foregroundStyle(color)
+            .rotationEffect(.degrees(upright ? -90 : 0)).frame(width: 17, height: 17)
     }
 
     private func header(_ text: String) -> some View {
