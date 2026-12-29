@@ -11,7 +11,7 @@ Soorten meldingen (per telefoon aan of uit te zetten):
   negative  morgen een negatieve stroomprijs
   records   dagrecord opwek, (bijna) zelfvoorzienende dag, mijlpalen
   weekly    weekoverzicht op zondagavond
-  tech      een apparaat geeft al een tijd geen gegevens (voor de beheerder)
+  tech      een apparaat geeft al een tijd geen gegevens, of de batterij staat verkeerd (voor de beheerder)
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ KINDS: list[dict[str, Any]] = [
     {"key": "export", "label": "Je levert stroom terug: goed moment om iets aan te zetten (vanaf 2027)", "default": True},
     {"key": "records", "label": "Avondoverzicht: opwek, verbruik en eigen stroom van vandaag", "default": True},
     {"key": "weekly", "label": "Weekoverzicht op zondagavond", "default": True},
-    {"key": "tech", "label": "Technisch: apparaat geeft geen gegevens", "default": False},
+    {"key": "tech", "label": "Technisch: apparaat geeft geen gegevens, of de batterij doet iets onverwachts", "default": False},
 ]
 DEFAULT_PREFS = {k["key"]: k["default"] for k in KINDS}
 

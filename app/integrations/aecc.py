@@ -14,6 +14,8 @@ BATTERY_CONTROL=1. De registers komen uit hetzelfde project:
     3030 eigen stand  3003 tijdvak "aan,van,tot,W,0,6,x,0,0,max%,min%"; W < 0 = laden
     3004-3018 overige tijdvakken
 
+Elke minuut lezen we ook in welke stand de batterij staat (`steering`), zodat de app laat zien wie hem stuurt.
+
 Een laadopdracht krijgt altijd een eindtijd. Valt de app of de Pi uit, dan stopt het laden vanzelf.
 """
 
@@ -39,6 +41,10 @@ MAX_BACKOFF_S = 10.0
 MODE_REGS = ("3000", "3020", "3021", "3022", "3030")
 SLOT = "3003"
 OTHER_SLOTS = tuple(str(r) for r in range(3004, 3019))
+# Hieruit blijkt wie de batterij stuurt. 3023/3024 = laagste en hoogste laadstand, 3039 = leververmogen.
+WATCH_REGS = ("3000", SLOT, "3020", "3021", "3022", "3023", "3024", "3030", "3039")
+WATCH_EVERY_S = 60
+WATCH_RETRY_S = 900  # lukt het niet, dan zelden opnieuw: een mislukte vraag kost de verbinding
 CLOCK_SLACK = timedelta(minutes=5)  # de klok van de batterij kan iets achterlopen
 
 
@@ -174,7 +180,18 @@ def parse_energy_parameter(raw: dict[str, Any], grid_invert: bool = False) -> di
     return {"soc": soc, "grid_w": grid, "pv_w": pv, "battery_w": battery_w, "battery_ac_w": battery_ac}
 
 
-def time_slot(power_w: float, now: float, until: float, field7: int) -> tuple[str, float]:
+def steering(regs: dict[str, str]) -> str:
+    """Welke stand staat er aan? uit, eigen (vaste stand), ai (plan van de fabrikant) of zelf."""
+    if regs.get("3000") == "0":
+        return "uit"
+    if regs.get("3030") == "1" or regs.get("3020") == "6":
+        return "eigen"
+    if regs.get("3000") != "1" or regs.get("3020") != "3":
+        return "onbekend"
+    return "ai" if regs.get("3021") == "1" and regs.get(SLOT, "").startswith("1,") else "zelf"
+
+
+def time_slot(power_w: float, now: float, until: float, field7: int, max_soc: int | None = None) -> tuple[str, float]:
     """Tijdvak waarin de batterij laadt (power_w > 0), plus het moment waarop het echt eindigt.
 
     Een tijdvak kan niet over middernacht heen; het stopt dan om 23:59 en wordt daarna vernieuwd."""
@@ -182,7 +199,7 @@ def time_slot(power_w: float, now: float, until: float, field7: int) -> tuple[st
     start = max(t0 - CLOCK_SLACK, t0.replace(hour=0, minute=0, second=0, microsecond=0))
     if t1.date() != t0.date():
         t1 = t0.replace(hour=23, minute=59, second=0, microsecond=0)
-    limits = f"{config.battery_max_soc},{config.battery_min_soc}"
+    limits = f"{max_soc or config.battery_max_soc},{config.battery_min_soc}"
     return f"1,{start:%H:%M},{t1:%H:%M},{-round(power_w)},0,6,{field7},0,0,{limits}", t1.timestamp()
 
 
@@ -214,9 +231,26 @@ async def run(src: Source) -> None:
         mode, now = changes["mode"], time.time()
         slot, until = "", 0.0
         if mode == "charge":
-            slot, until = time_slot(changes["power_w"], now, changes["until"], field7)
+            slot, until = time_slot(changes["power_w"], now, changes["until"], field7, changes.get("max_soc"))
         await client.write_registers(command(mode, slot=slot, clear=bool(changes.get("clear"))))
         return {"mode": mode, "until": until}
+
+    next_watch, watch_fails = 0.0, 0
+
+    async def watch() -> None:
+        """Leest de stand. Mislukt dat, dan gaan de gewone metingen gewoon door."""
+        nonlocal next_watch, watch_fails
+        if time.time() < next_watch:
+            return
+        try:
+            regs = await client.read_registers(list(WATCH_REGS))
+            src.values.update(settings={r: regs[r] for r in WATCH_REGS if r in regs}, steering=steering(regs))
+            next_watch, watch_fails = time.time() + WATCH_EVERY_S, 0
+        except Exception as exc:  # noqa: BLE001
+            watch_fails += 1
+            next_watch = time.time() + min(WATCH_RETRY_S * 2 ** (watch_fails - 1), 6 * 3600)
+            src.values.update(settings=None, steering=None)  # liever onbekend dan een oude stand
+            log.info("Stand van de batterij lezen mislukt: %s", exc or type(exc).__name__)
 
     src.control = control
     while True:
@@ -232,6 +266,7 @@ async def run(src: Source) -> None:
             last_soc = vals["soc"] if vals["soc"] is not None else last_soc
             src.update(**vals)
             backoff = 2.0
+            await watch()
             await asyncio.sleep(config.battery_poll_s)
         except asyncio.CancelledError:
             await client.close()

@@ -267,7 +267,8 @@ async def _noop(*a, **k):
 
 def test_follows_plan_and_renews_charge(rig):
     assert rig.tick(T0) == "charge"
-    assert rig.calls[0] == {"mode": "charge", "clear": True, "power_w": 800.0, "until": T0 + 1800}
+    assert rig.calls[0] == {"mode": "charge", "clear": True, "power_w": 800.0, "until": T0 + 1800,
+                            "max_soc": 100}
     rig.tick(T0 + 60)
     assert len(rig.calls) == 1  # nog lang genoeg geldig
     rig.tick(T0 + 1000)
