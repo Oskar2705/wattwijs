@@ -95,6 +95,14 @@ CREATE TABLE IF NOT EXISTS push_sub (
 
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 
+CREATE TABLE IF NOT EXISTS compare_log (
+    ts INTEGER PRIMARY KEY,         -- begin van het uur, unix-tijd (UTC)
+    made REAL,                      -- wanneer deze regel is opgeschreven
+    import_kwh REAL, export_kwh REAL,   -- meterstanden
+    soc REAL,
+    rad TEXT                        -- JSON: zonverwachting zoals die toen bekend was
+);
+
 CREATE TABLE IF NOT EXISTS weather_day (
     day TEXT PRIMARY KEY,           -- lokale datum
     temp_mean REAL,                 -- gemiddelde buitentemperatuur (°C)
