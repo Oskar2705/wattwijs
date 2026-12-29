@@ -6,10 +6,11 @@ Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS
 - `app/integrations/` – one file per device brand, registered with `@register(role, key, ...)`. Roles: grid, battery, solar, heatpump, aircon, heating (live `run(src)` loops) and panels, prices (providers). Template: `_template.py`. Selection: `<ROLE>_INTEGRATION`, otherwise inferred from legacy env vars in `integrations.selected()`.
 - `app/state.py` – live snapshot; house = grid + solar + battery AC output.
 - `app/daylight.py` – is it dark? A silent inverter at night counts as 0 W, not as an outage.
+- `app/comparelog.py` keeps the hourly solar forecast and meter readings (sends nothing); `app/comparebattery.py` compares the battery's real control with our own plan on the same days.
 - `app/backup.py` – nightly copy of the database to `DATA_DIR/backup` (not in demo mode).
 - `app/panels.py` – per-panel check (compare with neighbours in the same row of `PANEL_LAYOUT`).
 - `app/prices.py`, `app/notifier.py`, `app/push.py`, `app/exportwatch.py` – prices/costs, push messages, Web Push, export push.
-- `app/batteryplan.py` (pure planner), `app/batterycontrol.py` (sends the plan), `app/testbattery.py` (short test on a real battery that restores its settings), `app/checkplan.py` (what smart charging would have yielded on the stored history), `app/comparelog.py` (keeps the hourly solar forecast and meter readings, sends nothing) and `app/comparebattery.py` (real control versus our own plan on the same days).
+- `app/batteryplan.py` (pure planner), `app/batterycontrol.py` (sends the plan), `app/testbattery.py` (short test on a real battery that restores its settings), `app/checkplan.py` (what smart charging would have yielded on the stored history).
 - `app/apns.py` – push to the iOS app through Apple (APNs); the web app uses Web Push. Both share the subscription table and per-type settings in `app/push.py`.
 - `ios/` – iOS app and widget, see below.
 - tado allows 100 API requests a day without Auto-Assist: keep polling sparse and don't refetch after commands.

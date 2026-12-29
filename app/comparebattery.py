@@ -201,7 +201,8 @@ def run_plan(rows: list[dict[str, Any]], prices: list[dict[str, Any]], real: Rea
         action = plan[0]["action"] if plan else "auto"
         used = 0.0
         for r in mins:
-            if action == "hold" and used < -40:  # zon over: de app stopt dan met bewaren
+            # Onverwacht zon over: de app laat de batterij dan zelf regelen. Verwachtte het plan die zon al, dan niet.
+            if used < -40 and (action == "charge" or (action == "hold" and plan[0]["net_wh"] >= 0)):
                 action = "auto"
             used += r["net_wh"]
             sim.minute(r, action)
@@ -292,6 +293,8 @@ def report(res: dict[str, Any]) -> str:
     out.append(f"batterij {b.capacity_wh / 1000:.1f} kWh, rendement {b.efficiency:.0%} "
                + ("(gemeten)" if res["real"].measured else "(ingesteld; te weinig geladen om te meten)")
                + f", eigen verbruik {res['real'].idle * 60:.0f} W, laadde hooguit {res['max_charge_w']:.0f} W, leverde hooguit {res['max_discharge_w']:.0f} W")
+    out.append(f"ons plan houdt minstens {b.min_soc:.0f}% in de batterij en laadt van het net tot "
+               f"{getattr(b, 'grid_soc', b.max_soc):.0f}%")
     if res["max_charge_w"] > 1.1 * b.charge_w or res["max_discharge_w"] > 1.1 * b.discharge_w:
         out.append("LET OP: de batterij deed meer dan BATTERY_CHARGE_W / BATTERY_DISCHARGE_W. Pas die eerst aan.")
     if res["forecasts"] < 0.9 * res["hours"]:
