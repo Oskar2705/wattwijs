@@ -30,6 +30,7 @@ QUARTER = batteryplan.QUARTER
 HOUR = 3600
 EVERY_S = 15
 SLOT_S = 30 * 60  # zo lang geldt een laadopdracht
+SURPLUS_W = 150  # zoveel zon over telt als overschot
 FOLLOW_AFTER_S = 180  # zo lang mag de batterij erover doen
 FOLLOW_MISSES = 4
 REST_S = HOUR
@@ -176,11 +177,11 @@ class Controller:
         s = self.slot(now)
         if s is None:
             return "auto"
-        # Toch zon over: dan hoort die in de batterij. Zelf regelen pakt al het overschot, ook als dat meer is
-        # dan het laadvermogen van een opdracht. Alleen als het plan die zon al verwachtte en bewust wacht
-        # (straks is er genoeg zon of goedkopere stroom), blijft het bij wachten.
-        surplus = (state.snapshot(now)["grid_w"] or 0) < -150
-        if surplus and (s["action"] == "charge" or (s["action"] == "hold" and s["net_wh"] >= 0)):
+        # Zon over gaat altijd eerst de batterij in, wat stroom nu ook kost. Zelf regelen pakt al het overschot.
+        # Een laadopdracht pakt de zon ook, behalve als er meer over is dan die opdracht aankan.
+        surplus = self.surplus(now)
+        exporting = (state.snapshot(now)["grid_w"] or 0) < -SURPLUS_W
+        if (surplus and s["action"] == "hold") or (exporting and s["action"] == "charge"):
             self.auto_until = s["ts"] + QUARTER
             return "auto"
         if s["action"] == "auto" and self.at_reserve(now):
@@ -188,6 +189,11 @@ class Controller:
                 return "hold"
             self.auto_until = s["ts"] + QUARTER  # zon laadt hem weer op
         return s["action"]
+
+    def surplus(self, now: float) -> bool:
+        """Is er zon over? Wat de batterij nu al opneemt telt mee, anders lijkt het overschot weg zodra hij laadt."""
+        grid = state.snapshot(now)["grid_w"]
+        return grid is not None and grid + (state.battery.get("battery_ac_w", now) or 0.0) < -SURPLUS_W
 
     def at_reserve(self, now: float) -> bool:
         """Is de batterij gezakt tot de ondergrens uit de app? Met wat speling, tegen heen en weer schakelen."""
@@ -291,10 +297,11 @@ class Controller:
             return {"mode": "uit"}
         paused = self.paused()
         slots = [s for s in (self.plan or {}).get("slots", []) if s["ts"] + QUARTER > now]
-        doing = self.sent if mode == "aan" else "auto" if paused else (self.slot(now) or {}).get("action", "auto")
+        doing = self.sent if mode == "aan" else self.wanted(now)
+        storing = doing == "auto" and self.surplus(now) and (state.battery.get("soc", now) or 0) < config.battery_max_soc
         return {
             "mode": mode, "on": not paused, "doing": doing,
-            "text": explain(doing, slots, now, paused, mode),
+            "text": explain(doing, slots, now, paused, mode, storing),
             "sun": None if paused else sun_text(slots, now, (self.plan or {}).get("room_wh") or 0.0),
             "limits": {**limits(), "lowest": config.battery_min_soc, "highest": config.battery_max_soc},
             "blocks": [] if paused else batteryplan.blocks(slots),
@@ -343,7 +350,8 @@ def _kwh(wh: float) -> str:
     return f"{wh / 1000:.1f}".replace(".", ",") + " kWh"
 
 
-def explain(doing: str, slots: list[dict[str, Any]], now: float, paused: bool, mode: str) -> str:
+def explain(doing: str, slots: list[dict[str, Any]], now: float, paused: bool, mode: str,
+            storing: bool = False) -> str:
     if paused:
         return "Slim laden staat uit. De batterij regelt zichzelf."
     if not slots:
@@ -356,9 +364,9 @@ def explain(doing: str, slots: list[dict[str, Any]], now: float, paused: bool, m
     if doing == "charge":
         does = "zou nu laden" if mode == "proef" else "laadt nu"
         return f"De batterij {does} met stroom van het net, want die kost nu {_cent(slots[0]['all_in'])}.{dear}"
-    if doing == "hold" and slots[0]["net_wh"] < 0:
-        does = "zou nu wachten" if mode == "proef" else "wacht nu"
-        return f"De batterij {does} met laden: straks is er genoeg zon of goedkopere stroom.{dear}"
+    if storing:
+        does = "zou die nu opslaan" if mode == "proef" else "slaat die nu op"
+        return f"Er is zonnestroom over. De batterij {does}, wat stroom ook kost.{dear}"
     if doing == "hold":
         does = "zou de stroom nu bewaren" if mode == "proef" else "bewaart zijn stroom nu"
         return f"De batterij {does} voor straks.{dear}"
