@@ -83,6 +83,7 @@
               <g class="icon"><rect x="-9" y="-13" width="18" height="27" rx="2"/><path d="M-4-16h8"/><rect id="battFill" class="fill" x="-6" y="11" width="12" height="0"/></g>
               <text y="52" class="lbl" text-anchor="middle">Batterij</text>
               <text y="74" class="val" text-anchor="middle" id="v-batt">–</text>
+              <text y="94" class="lbl" text-anchor="middle" id="v-battW"></text>
             </g>
 
             <g class="node hp" transform="translate(190 288)">
@@ -111,11 +112,17 @@
 
       <div class="card price-card" id="priceCard" hidden>
         <div class="card-head">
-          <h3>Stroomprijs vandaag en morgen</h3>
+          <h3 id="priceTitle">Stroomprijs vandaag en morgen</h3>
           <p class="hint">Frank Energie, in cent per kWh</p>
         </div>
         <div class="legend" id="priceLegend"></div>
         <div class="chart chart-price" id="priceChart"></div>
+        <div class="price-batt" id="priceBatt" hidden>
+          <div class="legend" id="priceBattLegend"></div>
+          <p class="hint" id="priceBattNote"></p>
+          <div class="money batt-tiles" id="priceBattTiles" hidden></div>
+          <p class="hint" id="priceBattFrom" hidden></p>
+        </div>
         <ul class="price-tips" id="priceTips"></ul>
       </div>
 
@@ -133,9 +140,6 @@
           </div>
           <p class="batt-text" id="battText"></p>
           <p class="batt-text batt-sun" id="battSun" hidden></p>
-          <div class="legend" id="battLegend"></div>
-          <div class="batt-bar" id="battBar" aria-hidden="true"></div>
-          <div class="batt-ticks" id="battTicks" aria-hidden="true"></div>
           <ul class="batt-plan" id="battPlan"></ul>
           <div class="batt-limits" id="battLimits">
             <label>Bewaar altijd minstens <select id="battMin"></select></label>

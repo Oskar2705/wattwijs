@@ -353,9 +353,9 @@ def _kwh(wh: float) -> str:
 def explain(doing: str, slots: list[dict[str, Any]], now: float, paused: bool, mode: str,
             storing: bool = False) -> str:
     if paused:
-        return "Slim laden staat uit. De batterij regelt zichzelf."
+        return "Slim laden staat uit. De batterij bewaart zonnestroom en geeft die aan het huis."
     if not slots:
-        return "Er is nog geen laadplan." + ("" if mode == "proef" else " De batterij regelt zichzelf.")
+        return "Er is nog geen laadplan." + ("" if mode == "proef" else " Tot die tijd bewaart de batterij zonnestroom voor het huis.")
     # Het duurste moment waarop de batterij daarna levert.
     later = [s for i, s in enumerate(slots) if s["action"] == "auto" and s["net_wh"] > 0
              and any(x["action"] != "auto" for x in slots[:i])]
@@ -370,8 +370,14 @@ def explain(doing: str, slots: list[dict[str, Any]], now: float, paused: bool, m
     if doing == "hold":
         does = "zou de stroom nu bewaren" if mode == "proef" else "bewaart zijn stroom nu"
         return f"De batterij {does} voor straks.{dear}"
-    text = ("De batterij zou zichzelf nu regelen: zonnestroom bewaren en aan het huis geven." if mode == "proef"
-            else "De batterij regelt zichzelf: hij bewaart zonnestroom en geeft die aan het huis.")
+    if slots[0]["net_wh"] < 0:
+        text = "De batterij is vol."  # is er nog plek, dan staat hierboven al dat hij zonnestroom opslaat
+        if slots[0]["soc"] < config.battery_max_soc - 2:
+            text = "De batterij wacht op zonnestroom."
+    elif slots[0]["soc"] <= limits()["min_soc"] + 1:
+        text = "De batterij is leeg."
+    else:
+        text = f"De batterij {'zou nu stroom aan het huis geven' if mode == 'proef' else 'geeft nu stroom aan het huis'}."
     nxt = next((b for b in batteryplan.blocks(slots) if b["action"] == "charge" and b["start"] > now), None)
     if nxt:
         text += (f" {_when(nxt['start'], now).capitalize()} {'zou hij laden' if mode == 'proef' else 'laadt hij'} met goedkope stroom"

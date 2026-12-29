@@ -275,6 +275,8 @@ function renderLive(d) {
   $("#v-grid").textContent = n.grid_w == null ? "–" : `${fmtW(n.grid_w)} ${n.grid_w < -15 ? "terug" : n.grid_w > 15 ? "af" : ""}`.trim();
   $("#v-house").textContent = fmtW(n.house_w);
   $("#v-batt").textContent = !n.battery_configured ? "uit" : n.soc == null ? "–" : `${nl0.format(n.soc)}%`;
+  $("#v-battW").textContent = !n.battery_configured || n.battery_w == null ? ""
+    : n.battery_w > 25 ? `laadt ${fmtW(n.battery_w)}` : n.battery_w < -25 ? `levert ${fmtW(n.battery_w)}` : "staat stil";
   $("#v-hp").textContent = fmtW(n.heatpump_w);
   const hasAc = !!n.aircon_configured;
   const flow = $("#flow");
@@ -565,8 +567,14 @@ function drawPrices() {
   const host = $("#priceChart");
   if (!priceData || $("#priceCard").hidden) return;
   const rows = priceData.prices;
+  const batt = rows.length ? battChart() : null;
+  host.classList.toggle("with-batt", !!batt);
+  $("#priceTitle").textContent = batt ? "Stroomprijs en batterij" : "Stroomprijs vandaag en morgen";
   legend($("#priceLegend"), [["Afnameprijs", "var(--grid)"], ["Terugleverprijs", "var(--sun)"]]);
+  renderPriceBatt(batt);
   const f = chartFrame(host);
+  const bottom = f.m.t + f.ih;  // onderkant van alles; de prijzen krijgen het bovenste deel
+  if (batt) f.ih -= BATT_PANEL;
   if (!rows.length) {
     const t = el("text", { x: f.w / 2, y: f.h / 2, "text-anchor": "middle", class: "empty" }, f.svg);
     t.textContent = priceData.error ? "Prijzen ophalen lukt niet" : "Nog geen prijzen";
@@ -596,7 +604,7 @@ function drawPrices() {
   // scheiding vandaag/morgen
   const mid = x0 + 86400;
   if (x1 > mid) {
-    el("line", { x1: sx(mid), x2: sx(mid), y1: f.m.t, y2: f.m.t + f.ih, class: "daysep" }, f.svg);
+    el("line", { x1: sx(mid), x2: sx(mid), y1: f.m.t, y2: bottom, class: "daysep" }, f.svg);
     const t = el("text", { x: sx(mid) + 6, y: f.m.t + 12, class: "daylabel" }, f.svg);
     t.textContent = "morgen";
   }
@@ -611,12 +619,13 @@ function drawPrices() {
   rows.forEach((r, i) => { d += `${i ? "L" : "M"}${(sx(r.ts) + bw / 2).toFixed(1)} ${sy(r.export * 100).toFixed(1)}`; });
   el("path", { d, fill: "none", stroke: "var(--sun)", "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
   if (now >= x0 && now <= x1) {
-    el("line", { x1: sx(now), x2: sx(now), y1: f.m.t, y2: f.m.t + f.ih, class: "nowline" }, f.svg);
+    el("line", { x1: sx(now), x2: sx(now), y1: f.m.t, y2: bottom, class: "nowline" }, f.svg);
     const t = el("text", { x: sx(now), y: f.m.t - 2, "text-anchor": "middle", class: "nowlabel" }, f.svg);
     t.textContent = "nu";
   }
-  const hl = el("rect", { y: f.m.t, height: f.ih, width: bw + 2, fill: "var(--ink)", "fill-opacity": 0.08, visibility: "hidden" }, f.svg);
-  const hit = el("rect", { x: f.m.l, y: f.m.t, width: f.iw, height: f.ih, fill: "transparent" }, f.svg);
+  if (batt) drawBattPanel(f, batt, sx, bottom, x1);
+  const hl = el("rect", { y: f.m.t, height: bottom - f.m.t, width: bw + 2, fill: "var(--ink)", "fill-opacity": 0.08, visibility: "hidden" }, f.svg);
+  const hit = el("rect", { x: f.m.l, y: f.m.t, width: f.iw, height: bottom - f.m.t, fill: "transparent" }, f.svg);
   const move = (ev) => {
     const r0 = f.svg.getBoundingClientRect();
     const t = x0 + (((ev.clientX - r0.left) / r0.width) * f.w - f.m.l) / f.iw * (x1 - x0);
@@ -625,33 +634,142 @@ function drawPrices() {
     hl.setAttribute("x", sx(r.ts) - 0.5); hl.setAttribute("visibility", "visible");
     showTip(`<b>${dayWord(r.ts)} ${clock(r.ts)} – ${clock(r.ts + 900)}</b>` +
       tipRow("var(--grid)", "Afname kost", cent(r.all_in)) +
-      tipRow("var(--sun)", r.export < 0 ? "Terugleveren kost" : "Terugleveren levert", cent(Math.abs(r.export))), ev.clientX, ev.clientY);
+      tipRow("var(--sun)", r.export < 0 ? "Terugleveren kost" : "Terugleveren levert", cent(Math.abs(r.export))) + battTip(batt, r.ts), ev.clientX, ev.clientY);
   };
   hit.addEventListener("pointermove", move);
   hit.addEventListener("pointerdown", move);
   hit.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "mouse") return; hl.setAttribute("visibility", "hidden"); hideTip(); });
 }
 
-/* ================= slim laden van de batterij ================= */
-const BATT = {
-  auto: { label: "Regelt zichzelf", color: "var(--batt)" },
-  charge: { label: "Laadt van het net", color: "var(--grid)" },
-  hold: { label: "Bewaart de stroom", color: "var(--sun)" },
+/* ================= batterij onder de stroomprijs ================= */
+// De batterij krijgt een eigen vak onder de prijzen, op dezelfde tijdlijn: procenten en centen passen niet op één as.
+const BATT_PANEL = 158;
+const BATT_DOES = {
+  net: { label: "Laadt van het net", color: "var(--grid)" },
+  zon: { label: "Laadt zonnestroom", color: "var(--sun)" },
+  levert: { label: "Levert aan het huis", color: "var(--batt)" },
 };
 const battBox = { data: null, busy: false, msg: "" };
+
+function battChart() {
+  const d = battBox.data, c = d && d.chart;
+  return c && (c.past.length || c.plan.length) ? { ...c, mode: d.mode } : null;
+}
+
+function renderPriceBatt(c) {
+  $("#priceBatt").hidden = !c;
+  if (!c) return;
+  const trial = c.mode === "proef", plan = c.plan.length > 0;
+  const used = new Set([...c.past, ...c.plan].map((q) => q.does));
+  legend($("#priceBattLegend"), [["Gemeten", COLORS.batt], ...(plan ? [[trial ? "Ons plan (proef)" : "Verwacht", COLORS.batt, true]] : [])]);
+  $("#priceBattLegend").insertAdjacentHTML("beforeend", Object.entries(BATT_DOES).filter(([k]) => used.has(k))
+    .map(([, v]) => `<span><i class="box" style="--c:${v.color}"></i>${v.label}</span>`).join(""));
+  $("#priceBattNote").textContent = !plan ? ""
+    : trial ? `De stippellijn is wat ${APP_NAME} zou doen. De batterij wordt nu nog door zijn eigen app gestuurd en kan dus iets anders doen.`
+      : "De stippellijn is een verwachting. Die verandert mee met de zon en het verbruik.";
+  $("#priceBattNote").hidden = !plan;
+  const tile = (day, v, sub) => `<div class="tile"><div class="k">${day}</div><div class="v">${eur(Math.abs(v))}</div><div class="s">${v < 0 ? "extra kosten" : "bespaard"}${sub}</div></div>`;
+  const who = trial ? " met ons plan" : "";
+  const tiles = [
+    ...(c.saved_today == null ? [] : [tile("Vandaag tot nu toe", c.saved_today, ", gemeten")]),
+    ...c.savings.filter((s) => Math.abs(s.saved) >= 0.01).map((s) => tile(dayWord(s.start) === "vandaag" ? "Rest van vandaag" : dayWord(s.start).replace(/^./, (x) => x.toUpperCase()), s.saved, `${who}, verwacht`)),
+  ];
+  $("#priceBattTiles").hidden = !tiles.length;
+  $("#priceBattTiles").innerHTML = tiles.join("");
+  $("#priceBattFrom").hidden = !!tiles.length || !c.savings_from;
+  $("#priceBattFrom").textContent = c.savings_from
+    ? `Vanaf ${dayName(c.savings_from, { day: "numeric", month: "long" })}, met het nieuwe contract, staat hier ook wat de batterij per dag bespaart.` : "";
+}
+
+/* Toppen en dalen van het laadniveau: alleen waar de lijn echt omkeert, niet bij elk rimpeltje. */
+function turningPoints(pts, min = 8) {
+  const out = [];
+  let hi = 0, lo = 0, dir = 0;
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i].soc > pts[hi].soc) hi = i;
+    if (pts[i].soc <= pts[lo].soc) lo = dir < 0 && pts[i].soc === pts[lo].soc ? lo : i;
+    if (dir >= 0 && pts[hi].soc - pts[i].soc >= min) { out.push({ ...pts[hi], top: true }); dir = -1; lo = i; }
+    else if (dir <= 0 && pts[i].soc - pts[lo].soc >= min) { out.push({ ...pts[lo], top: false }); dir = 1; hi = i; }
+  }
+  const end = pts[pts.length - 1];
+  if (end) out.push({ ...end, top: dir > 0 });
+  return out;
+}
+
+function drawBattPanel(f, c, sx, bottom, x1) {
+  const top = bottom - BATT_PANEL + 52, base = bottom - 14;  // onderin blijft plek voor de strook
+  const sy = (v) => base - (Math.max(0, Math.min(100, v)) / 100) * (base - top);
+  const g = el("g", { class: "axis" }, f.svg);
+  for (const v of [0, 50, 100]) {
+    el("line", { x1: f.m.l, x2: f.m.l + f.iw, y1: sy(v), y2: sy(v), class: v ? "gridl" : "base" }, g);
+    el("text", { x: f.m.l - 8, y: sy(v) + 4, "text-anchor": "end" }, g).textContent = `${v}%`;
+  }
+  el("text", { x: f.m.l, y: top - 22, class: "paneltitle" }, f.svg).textContent = "Hoe vol is de batterij";
+
+  // Gemeten staat op het midden van het kwartier, het plan op het eind ervan.
+  const nowPt = c.now ? [{ t: c.now.ts, soc: c.now.soc }] : [];
+  const past = c.past.filter((q) => !c.now || q.ts + 450 < c.now.ts).map((q) => ({ t: q.ts + 450, soc: q.soc })).concat(nowPt);
+  const plan = c.plan.length ? nowPt.concat(c.plan.map((q) => ({ t: q.ts + 900, soc: q.soc })).filter((q) => q.t <= x1)) : [];
+  const path = (pts, dash) => {
+    if (pts.length < 2) return;
+    // Een gat in de metingen blijft een gat.
+    const d = pts.map((p, i) => `${i && p.t - pts[i - 1].t < 2700 ? "L" : "M"}${sx(p.t).toFixed(1)} ${sy(p.soc).toFixed(1)}`).join("");
+    el("path", { d, fill: "none", stroke: COLORS.batt, "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": dash ? "butt" : "round", ...(dash ? { "stroke-dasharray": "5 3" } : {}) }, f.svg);
+  };
+  path(past);
+  path(plan, true);
+
+  const strip = el("g", {}, f.svg);
+  for (const [list, op] of [[c.past.filter((q) => !c.now || q.ts + 900 <= c.now.ts), 0.45], [c.plan, 1]]) {
+    for (let i = 0; i < list.length;) {
+      let j = i;
+      while (j + 1 < list.length && list[j + 1].does === list[i].does && list[j + 1].ts === list[j].ts + 900) j++;
+      const kind = BATT_DOES[list[i].does];
+      if (kind) el("rect", { x: sx(list[i].ts), y: base + 5, width: Math.max(sx(list[j].ts + 900) - sx(list[i].ts) - 1, 1.5), height: 9, rx: 2, fill: kind.color, "fill-opacity": op }, strip);
+      i = j + 1;
+    }
+  }
+
+  // Percentages bij de toppen en dalen; wat te dicht op een eerder getal staat valt weg.
+  const taken = [];
+  for (const p of turningPoints(past.concat(plan.slice(1)))) {
+    const x = Math.max(f.m.l + 16, Math.min(sx(p.t), f.m.l + f.iw - 14));
+    const y = p.top || sy(p.soc) > base - 22 ? sy(p.soc) - 9 : sy(p.soc) + 17;
+    if (taken.some((q) => Math.abs(q.x - x) < 34 && Math.abs(q.y - y) < 14)) continue;
+    taken.push({ x, y });
+    el("circle", { cx: sx(p.t), cy: sy(p.soc), r: 4, fill: COLORS.batt, stroke: "var(--surface)", "stroke-width": 2 }, f.svg);
+    el("text", { x, y, "text-anchor": "middle", class: "battpct" }, f.svg).textContent = pct(p.soc);
+  }
+}
+
+function battTip(c, ts) {
+  if (!c) return "";
+  const planned = c.plan.find((q) => q.ts === ts), q = planned || c.past.find((x) => x.ts === ts);
+  if (!q) return "";
+  const does = BATT_DOES[q.does];
+  return `<div class="sep"></div>` +
+    tipRow(COLORS.batt, planned ? (c.mode === "proef" ? "Batterij, ons plan" : "Batterij, verwacht") : "Batterij vol", pct(q.soc)) +
+    tipRow(does ? does.color : "var(--rule)", does ? does.label : q.does === "bewaart" ? "Bewaart voor later" : "Staat stil", does ? fmtW(q.w) : "");
+}
+
+/* ================= slim laden van de batterij ================= */
 
 async function loadBattery() {
   if (battBox.busy) return;
   battBox.data = await getJSON("/api/battery");
   renderBattery();
+  drawPrices();
 }
 
 function battLine(b) {
   const [lo, hi] = [nl0.format(b.low * 100), nl0.format(b.high * 100)];
   const price = lo === hi ? `${lo} cent` : `${lo} tot ${hi} cent`;
-  if (b.action === "charge") return `laden van het net voor ${price}, tot ${pct(b.soc)}`;
-  if (b.action === "hold") return `stroom bewaren, het huis gebruikt het net (${price})`;
-  return `regelt zichzelf, daarna nog ${pct(b.soc)}`;
+  const level = `van ${pct(b.from)} naar ${pct(b.soc)}`;
+  if (b.does === "net") return `laden van het net voor ${price}, ${level}`;
+  if (b.does === "zon") return `laden met zonnestroom, ${level}`;
+  if (b.does === "levert") return `stroom aan het huis geven, ${level}, bij een prijs van ${price}`;
+  if (b.does === "bewaart") return `${pct(b.soc)} bewaren voor een duurder moment`.replace("(nu", "(stroom kost dan");
+  return b.soc >= 95 ? "vol, staat stil" : b.soc <= battBox.data.limits.min_soc + 3 ? "leeg, staat stil" : `staat stil op ${pct(b.soc)}`;
 }
 
 /* Wie stuurt de batterij, wat deed hij vandaag en wat leverde hij op. Staat er ook als de app alleen meekijkt. */
@@ -694,23 +812,10 @@ function renderBattery() {
   btn.disabled = battBox.busy;
   btn.hidden = d.mode === "proef";  // er wordt nog niets gestuurd, dus er is niets uit te zetten
 
-  const bl = d.blocks || [];
-  const planned = bl.some((b) => b.action !== "auto");  // zonder ingreep is er niets te tekenen
-  for (const id of ["#battLegend", "#battBar", "#battTicks", "#battPlan"]) $(id).hidden = !planned;
-  if (!planned) return;
-  const x0 = bl[0].start, x1 = bl[bl.length - 1].end;
-  legend($("#battLegend"), Object.values(BATT).map((a) => [a.label, a.color]), true);
-  $("#battBar").innerHTML = bl.map((b) => `<i style="--c:${BATT[b.action].color};flex:${b.end - b.start} 0 0"></i>`).join("");
-  const every = x1 - x0 > 20 * 3600 ? 6 : 3;
-  const ticks = [];
-  for (let t = Math.ceil(x0 / 3600) * 3600; t <= x1; t += 3600) {
-    const pos = (t - x0) / (x1 - x0) * 100;
-    if (new Date(t * 1000).getHours() % every === 0 && pos > 4 && pos < 96) ticks.push(`<span style="left:${pos.toFixed(1)}%">${clock(t)}</span>`);
-  }
-  $("#battTicks").innerHTML = ticks.join("");
-  // De balk toont alles; de lijst alleen wat minstens drie kwartier duurt.
-  $("#battPlan").innerHTML = bl.filter((b) => b.start === x0 || b.end - b.start >= 2700).slice(0, 5).map((b) =>
-    `<li><b>${b.start === x0 ? "nu" : `${dayWord(b.start) === "vandaag" ? "" : `${dayWord(b.start)} `}${clock(b.start)}`} tot ${clock(b.end)}</b><span>${battLine(b)}</span></li>`).join("");
+  const st = (d.chart && d.chart.steps) || [];
+  $("#battPlan").hidden = !st.length;
+  $("#battPlan").innerHTML = st.slice(0, 6).map((b, i) =>
+    `<li><b>${i === 0 ? "nu" : `${dayWord(b.start) === "vandaag" ? "" : `${dayWord(b.start)} `}${clock(b.start)}`} tot ${clock(b.end)}</b><span>${battLine(b)}</span></li>`).join("");
 }
 
 function battSelect(id, lo, hi, value) {
@@ -734,6 +839,7 @@ async function sendBattery(changes) {
   }
   battBox.busy = false;
   renderBattery();
+  drawPrices();
 }
 $("#battBtn").addEventListener("click", () => sendBattery({ on: !battBox.data.on }));
 $("#battMin").addEventListener("change", (ev) => sendBattery({ min_soc: +ev.target.value }));

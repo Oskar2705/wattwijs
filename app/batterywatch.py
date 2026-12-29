@@ -33,7 +33,7 @@ MONEY_CACHE_S = 300
 TEXTS = {
     "app": "{app} kiest de beste momenten om te laden en te bewaren, op basis van de stroomprijs en de zon.",
     "ai": "De batterij volgt het plan van zijn eigen app (de AI-stand).",
-    "zelf": "De batterij regelt zichzelf: hij bewaart zonnestroom en geeft die aan het huis.",
+    "zelf": "De batterij bewaart zonnestroom en geeft die aan het huis zodra dat nodig is.",
     "eigen": "In de app van de batterij staat een vaste stand aan. Hij let nu niet op de prijs of de zon.",
     "uit": "De regeling van de batterij staat uit. Hij laadt en levert nu niet vanzelf.",
 }
@@ -78,6 +78,7 @@ def dear_now(rows: list[dict[str, Any]], now: float) -> float | None:
 class Watch:
     def __init__(self) -> None:
         self.last_regs: str | None = None
+        self.last_slots: str | None = None
         self.since: dict[str, float] = {}  # sinds wanneer een probleem bestaat
         self.money: tuple[float, dict[str, Any]] | None = None
 
@@ -96,6 +97,19 @@ class Watch:
             get_db().x("INSERT OR REPLACE INTO battery_modes(ts, mode, regs) VALUES(?,?,?)", (int(now), mode, text))
             log.info("Batterij: instellingen veranderd, stand %s", mode)
             self.last_regs = text
+
+    def record_slots(self, now: float) -> None:
+        """De tijdvakken van de fabrikant, zodat we leren wat zijn app van plan is."""
+        slots = state.battery.get("slots", now)
+        if not slots:
+            return
+        text = json.dumps(slots, sort_keys=True)
+        if self.last_slots is None:
+            last = get_db().q("SELECT regs FROM battery_slots ORDER BY ts DESC LIMIT 1")
+            self.last_slots = last[0]["regs"] if last else ""
+        if text != self.last_slots:
+            get_db().x("INSERT OR REPLACE INTO battery_slots(ts, regs) VALUES(?,?)", (int(now), text))
+            self.last_slots = text
 
     # ---- berichten ----
 
@@ -137,6 +151,7 @@ class Watch:
             self.since.clear()
             return
         self.record(now)
+        self.record_slots(now)
         c = batterycontrol.controller
         settled = now - c.sent_at > CONFIRM_S  # na een opdracht loopt de gelezen stand even achter
         found = problem(state.battery.get("steering", now), self.controlling(), c.sent) if settled else None

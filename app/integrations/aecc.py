@@ -15,6 +15,7 @@ BATTERY_CONTROL=1. De registers komen uit hetzelfde project:
     3004-3018 overige tijdvakken
 
 Elke minuut lezen we ook in welke stand de batterij staat (`steering`), zodat de app laat zien wie hem stuurt.
+Stuurt de app van de fabrikant (ai), dan lezen we elk kwartier ook alle tijdvakken (`slots`): daar staat zijn plan in.
 
 Een laadopdracht krijgt altijd een eindtijd. Valt de app of de Pi uit, dan stopt het laden vanzelf.
 """
@@ -45,6 +46,8 @@ OTHER_SLOTS = tuple(str(r) for r in range(3004, 3019))
 WATCH_REGS = ("3000", SLOT, "3020", "3021", "3022", "3023", "3024", "3030", "3039")
 WATCH_EVERY_S = 60
 WATCH_RETRY_S = 900  # lukt het niet, dan zelden opnieuw: een mislukte vraag kost de verbinding
+PLAN_EVERY_S = 900  # de tijdvakken van de fabrikant: alleen om te zien wat zijn app van plan is
+PLAN_RETRY_S = 6 * 3600
 CLOCK_SLACK = timedelta(minutes=5)  # de klok van de batterij kan iets achterlopen
 
 
@@ -236,6 +239,25 @@ async def run(src: Source) -> None:
         return {"mode": mode, "until": until}
 
     next_watch, watch_fails = 0.0, 0
+    next_plan = 0.0
+
+    async def read_plan() -> None:
+        """Leest alle tijdvakken zolang de AI-stand stuurt. Lukt dat niet, dan pas uren later opnieuw."""
+        nonlocal next_plan
+        if src.values.get("steering") != "ai":
+            src.values["slots"] = None
+            return
+        if time.time() < next_plan:
+            return
+        try:
+            wanted = (SLOT, *OTHER_SLOTS)
+            regs = await client.read_registers(list(wanted))
+            src.values["slots"] = {r: regs[r] for r in wanted if r in regs}
+            next_plan = time.time() + PLAN_EVERY_S
+        except Exception as exc:  # noqa: BLE001
+            next_plan = time.time() + PLAN_RETRY_S
+            src.values["slots"] = None
+            log.info("Tijdvakken van de batterij lezen mislukt: %s", exc or type(exc).__name__)
 
     async def watch() -> None:
         """Leest de stand. Mislukt dat, dan gaan de gewone metingen gewoon door."""
@@ -267,6 +289,7 @@ async def run(src: Source) -> None:
             src.update(**vals)
             backoff = 2.0
             await watch()
+            await read_plan()
             await asyncio.sleep(config.battery_poll_s)
         except asyncio.CancelledError:
             await client.close()
