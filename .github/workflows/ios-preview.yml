@@ -39,6 +39,7 @@ jobs:
             var body: some View {
               VStack(spacing: 6) {
                 box(e(6200, 14800, 64, 900), .systemMedium, 338, 158)
+                box(e(6200, 14800, 81, -800), .systemMedium, 364, 170)
                 box(e(31400, 114800, 100, -800), .systemMedium, 321, 148)
                 box(e(0, 900, 12, 0), .systemMedium, 292, 141)
                 box(e(6200, 14800, 38, -800, stale: true, ago: 60), .systemMedium, 321, 148)
@@ -59,7 +60,7 @@ jobs:
                   INFOPLIST_FILE: App/Info.plist
           S
           cd ios && xcodegen
-          xcodebuild build -project Wattwijs.xcodeproj -scheme Preview -configuration Debug -sdk iphonesimulator -derivedDataPath dd CODE_SIGNING_ALLOWED=NO | grep -E 'error|warning: |BUILD'
+          xcodebuild build -project Wattwijs.xcodeproj -scheme Preview -configuration Debug -sdk iphonesimulator -derivedDataPath dd CODE_SIGNING_ALLOWED=NO ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO | grep -E 'error|warning: |BUILD'
       - name: Simulator
         run: |
           xcrun simctl bootstatus $D -b

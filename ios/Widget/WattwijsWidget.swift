@@ -70,73 +70,76 @@ struct LiveWidgetView: View {
         // Met een batterij staan er links drie regels met het cijfer ernaast; die hebben meer breedte nodig.
         let battery = s.hasBattery == true
         return GeometryReader { geo in
+            // De letters groeien en krimpen mee met de breedte, zodat alle regels even groot blijven en niets
+            // wordt afgekapt. 306 is de breedte binnen de marges op een iPhone van 6,1 inch.
+            let scale = min(geo.size.width / 306, 1.08)
             HStack(spacing: 16) {
                 Group {
-                    if battery { todayWithBattery(s) } else { today(s) }
+                    if battery { todayWithBattery(s, scale) } else { today(s) }
                 }
                 .frame(width: max((geo.size.width - 33) * (battery ? 0.565 : 0.5), 0))
                 Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
-                current(s)
+                current(s, (battery ? 13 : 14) * scale)
             }
         }
     }
 
-    private func current(_ s: LiveSnapshot) -> some View {
+    private func current(_ s: LiveSnapshot, _ size: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header(entry.stale ? "Laatste stand" : "Nu")
             Spacer(minLength: 2)
-            row("sun.max.fill", .widgetSun, "Zon", Fmt.power(s.solarW))
+            row("sun.max.fill", .widgetSun, "Zon", Fmt.power(s.solarW), size)
             Spacer(minLength: 2)
-            row("house.fill", .widgetHouse, "Huis", Fmt.power(s.houseW))
+            row("house.fill", .widgetHouse, "Huis", Fmt.power(s.houseW), size)
             Spacer(minLength: 2)
-            row("eurosign.circle", .primary, "Stroom", Fmt.cents(s.priceNow))
+            row("eurosign.circle", .primary, "Stroom", Fmt.cents(s.priceNow), size)
             Spacer(minLength: 2)
-            row("thermometer.medium", .primary, "Kamer", Fmt.temp(s.roomTemp))
+            row("thermometer.medium", .primary, "Kamer", Fmt.temp(s.roomTemp), size)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Opgewekt, verbruikt en hoe vol de batterij is. De groene balk is vol bij 100%.
-    private func todayWithBattery(_ s: LiveSnapshot) -> some View {
+    private func todayWithBattery(_ s: LiveSnapshot, _ scale: CGFloat) -> some View {
         let top = max(s.todaySolarWh ?? 0, s.todayHouseWh ?? 0)
         return VStack(alignment: .leading, spacing: 0) {
             todayHeader(s)
             Spacer(minLength: 2)
             line("sun.max.fill", .widgetSun, "Opgewekt", Fmt.kwhNumber(s.todaySolarWh),
-                 s.todaySolarWh == nil ? nil : "kWh", part(s.todaySolarWh, top))
+                 s.todaySolarWh == nil ? nil : "kWh", part(s.todaySolarWh, top), scale)
             Spacer(minLength: 2)
             line("house.fill", .widgetHouse, "Verbruikt", Fmt.kwhNumber(s.todayHouseWh),
-                 s.todayHouseWh == nil ? nil : "kWh", part(s.todayHouseWh, top))
+                 s.todayHouseWh == nil ? nil : "kWh", part(s.todayHouseWh, top), scale)
             Spacer(minLength: 2)
-            batteryLine(s)
+            batteryLine(s, scale)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func batteryLine(_ s: LiveSnapshot) -> some View {
+    private func batteryLine(_ s: LiveSnapshot, _ scale: CGFloat) -> some View {
         // Zelfde grens als in de webapp. Bij oude cijfers weten we niet wat de batterij nu doet.
         let power = entry.stale ? 0 : (s.batteryW ?? 0)
         let charging = power > 25
         let label = charging ? "Batterij laadt" : power < -25 ? "Batterij levert" : "Batterij"
         let step = Int(((s.batterySoc ?? 0) / 25).rounded()) * 25
         return line(charging ? "bolt.fill" : "battery.\(min(max(step, 0), 100))", .widgetBattery, label,
-                    Fmt.percent(s.batterySoc), nil, part(s.batterySoc, 100), upright: !charging)
+                    Fmt.percent(s.batterySoc), nil, part(s.batterySoc, 100), scale, upright: !charging)
     }
 
     private func line(_ icon: String, _ color: Color, _ label: String, _ value: String, _ unit: String?,
-                      _ part: Double, upright: Bool = false) -> some View {
+                      _ part: Double, _ scale: CGFloat, upright: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+            HStack(spacing: 0) {
                 symbol(icon, color, upright: upright)
-                Text(label).foregroundStyle(.secondary)
-                Spacer(minLength: 2)
+                Text(label).foregroundStyle(.secondary).padding(.leading, 4)
+                Spacer(minLength: 4)
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(value).font(.system(size: 17, weight: .bold)).monospacedDigit()
-                    if let unit { Text(unit).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary) }
+                    Text(value).font(.system(size: 17 * scale, weight: .bold)).monospacedDigit()
+                    if let unit { Text(unit).font(.system(size: 12 * scale, weight: .semibold)).foregroundStyle(.secondary) }
                 }
                 .layoutPriority(1)
             }
-            .font(.system(size: 14))
+            .font(.system(size: 13 * scale))
             bar(part, color)
         }
         .lineLimit(1)
@@ -203,14 +206,15 @@ struct LiveWidgetView: View {
         .accessibilityHidden(true)
     }
 
-    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String) -> some View {
-        HStack(spacing: 5) {
+    private func row(_ icon: String, _ color: Color, _ label: String, _ value: String,
+                     _ size: CGFloat) -> some View {
+        HStack(spacing: 0) {
             symbol(icon, color)
-            Text(label).foregroundStyle(.secondary)
-            Spacer(minLength: 2)
-            Text(value).bold().monospacedDigit().layoutPriority(1)  // op smalle iPhones krimpt eerst het woord
+            Text(label).foregroundStyle(.secondary).padding(.leading, 4)
+            Spacer(minLength: 4)
+            Text(value).bold().monospacedDigit().layoutPriority(1)
         }
-        .font(.system(size: 14))
+        .font(.system(size: size))
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .accessibilityElement(children: .combine)
