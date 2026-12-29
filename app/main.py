@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aircontimer, backup, batterycontrol, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
+from . import aircontimer, backup, batterycontrol, comparelog, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
 from .config import config
 from .db import ENERGY_COLS, consumption_wh, get_db, month_days, self_sufficiency
 from .state import state
@@ -145,6 +145,8 @@ def start_tasks() -> list[asyncio.Task]:
         tasks.append(("airco-timers", aircontimer.run))
     if SELECTED.get("battery"):
         tasks.append(("slim laden", batterycontrol.run))
+        if not config.demo:
+            tasks.append(("vergelijking", comparelog.run))
     if config.push_enabled:
         tasks.append(("meldingen", notifier.run))
     if weather.enabled() and not config.demo:

@@ -9,7 +9,7 @@ Self-hosted home energy dashboard: FastAPI back end in `app/`, plain HTML/CSS/JS
 - `app/backup.py` – nightly copy of the database to `DATA_DIR/backup` (not in demo mode).
 - `app/panels.py` – per-panel check (compare with neighbours in the same row of `PANEL_LAYOUT`).
 - `app/prices.py`, `app/notifier.py`, `app/push.py`, `app/exportwatch.py` – prices/costs, push messages, Web Push, export push.
-- `app/batteryplan.py` (pure planner), `app/batterycontrol.py` (sends the plan), `app/testbattery.py` (short test on a real battery that restores its settings), `app/checkplan.py` (what smart charging would have yielded on the stored history).
+- `app/batteryplan.py` (pure planner), `app/batterycontrol.py` (sends the plan), `app/testbattery.py` (short test on a real battery that restores its settings), `app/checkplan.py` (what smart charging would have yielded on the stored history), `app/comparelog.py` (keeps the hourly solar forecast and meter readings, sends nothing) and `app/comparebattery.py` (real control versus our own plan on the same days).
 - `app/apns.py` – push to the iOS app through Apple (APNs); the web app uses Web Push. Both share the subscription table and per-type settings in `app/push.py`.
 - `ios/` – iOS app and widget, see below.
 - tado allows 100 API requests a day without Auto-Assist: keep polling sparse and don't refetch after commands.
