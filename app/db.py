@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS weather_day (
     source TEXT
 );
 
+CREATE TABLE IF NOT EXISTS battery_modes (
+    ts INTEGER PRIMARY KEY,         -- moment waarop de instellingen van de batterij veranderden (UTC)
+    mode TEXT NOT NULL,             -- uit, eigen, ai, zelf of onbekend
+    regs TEXT NOT NULL              -- JSON met de gelezen registers
+);
+
 CREATE TABLE IF NOT EXISTS dw_hour (
     ts INTEGER PRIMARY KEY,         -- begin van het uur, unix-tijd (UTC)
     day TEXT NOT NULL,              -- lokale datum
@@ -253,6 +259,26 @@ class DB:
         )[0]
         return {"solar_direct_wh": r["direct"] or 0.0, "solar_to_batt_wh": r["to_batt"] or 0.0,
                 "grid_to_batt_wh": r["grid_to_batt"] or 0.0}
+
+    def battery_day(self, day: str) -> dict[str, float | None]:
+        """Wat de batterij op een dag deed: van het net en van de zon geladen, geleverd (Wh), en de gemiddelde
+        stroomprijs (EUR/kWh) op die momenten. Prijs is None als niet elke minuut een prijs heeft."""
+        sun = "MIN(m.charge_wh, MAX(m.solar_wh - m.export_wh, 0))"
+        r = self.q(
+            f"SELECT SUM(m.charge_wh - {sun}) AS grid_wh, SUM({sun}) AS sun_wh, SUM(m.discharge_wh) AS out_wh, "
+            f"SUM((m.charge_wh - {sun}) * p.all_in) AS grid_eur, SUM(m.discharge_wh * p.all_in) AS out_eur, "
+            "COUNT(*) AS n, COUNT(p.ts) AS priced "
+            "FROM minute m LEFT JOIN price p ON p.ts = m.ts - (m.ts % 900) WHERE m.day = ?", (day,))[0]
+        out: dict[str, float | None] = {k: r[k] or 0.0 for k in ("grid_wh", "sun_wh", "out_wh")}
+        full = r["n"] and r["priced"] == r["n"]
+        out["grid_price"] = r["grid_eur"] / r["grid_wh"] if full and (r["grid_wh"] or 0) > 50 else None
+        out["out_price"] = r["out_eur"] / r["out_wh"] if full and (r["out_wh"] or 0) > 50 else None
+        return out
+
+    def battery_value(self, start: str, end: str) -> float | None:
+        """Hoeveel euro de batterij in deze dagen scheelde (zie _costs), of None zonder prijzen."""
+        r = self._agg("1", "m.day BETWEEN :s AND :e", {"s": start, "e": end})
+        return r[0]["battery_value"] if r else None
 
     def by_hour(self, day: str) -> list[dict[str, Any]]:
         return self._agg("m.hour", "m.day = :d", {"d": day})

@@ -37,6 +37,7 @@ class Battery:
     charge_w: float = 800.0  # aan de kant van het huis (AC)
     discharge_w: float = 800.0
     efficiency: float = 0.80  # heen en terug
+    grid_soc: float = 100.0  # tot hier laden van het net; zonnestroom mag tot max_soc
     margin_eur: float = 0.02  # slijtage en onzekerheid, per kWh van het net geladen
 
     @property
@@ -48,6 +49,10 @@ class Battery:
         return self.capacity_wh * self.max_soc / 100
 
     @property
+    def grid_hi(self) -> float:
+        return min(self.hi, self.capacity_wh * self.grid_soc / 100)
+
+    @property
     def one_way(self) -> float:
         return self.efficiency ** 0.5
 
@@ -57,7 +62,7 @@ def step(action: str, wh: float, net_wh: float, b: Battery) -> tuple[float, floa
     eff, h = b.one_way, QUARTER / 3600
     room = max(b.hi - wh, 0.0) / eff
     if action == "charge":
-        ac = min(b.charge_w * h, room)
+        ac = min(b.charge_w * h, max(b.grid_hi - wh, 0.0) / eff)
     elif action == "hold":
         ac = 0.0
     elif net_wh < 0:
@@ -162,17 +167,27 @@ def plan(slots: list[dict[str, Any]], soc: float, b: Battery) -> dict[str, Any]:
                       for s, a, w in zip(slots, actions, levels)]}
 
 
+def charged_wh(slots: list[dict[str, Any]], soc: float, b: Battery) -> float:
+    """Hoeveel (Wh, in de batterij) het plan van het net laadt."""
+    total = 0.0
+    for s in slots:
+        if s["action"] == "charge":
+            total += max(s["soc"] - soc, 0.0)
+        soc = s["soc"]
+    return total / 100 * b.capacity_wh
+
+
 def blocks(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Kwartieren met dezelfde stand samengevoegd, voor de app."""
     out: list[dict[str, Any]] = []
     for s in slots:
         last = out[-1] if out else None
         if last and last["action"] == s["action"] and last["end"] == s["ts"]:
-            last.update(end=s["ts"] + QUARTER, soc=s["soc"],
+            last.update(end=s["ts"] + QUARTER, soc=s["soc"], sun=last["sun"] or s["net_wh"] < 0,
                         low=min(last["low"], s["all_in"]), high=max(last["high"], s["all_in"]))
         else:
             out.append({"action": s["action"], "start": s["ts"], "end": s["ts"] + QUARTER, "soc": s["soc"],
-                        "low": s["all_in"], "high": s["all_in"]})
+                        "low": s["all_in"], "high": s["all_in"], "sun": s["net_wh"] < 0})
     return out
 
 

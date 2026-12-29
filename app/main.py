@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aircontimer, backup, batterycontrol, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
+from . import aircontimer, backup, batterycontrol, batterywatch, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
 from .config import config
 from .db import ENERGY_COLS, consumption_wh, get_db, month_days, self_sufficiency
 from .state import state
@@ -146,6 +146,7 @@ def start_tasks() -> list[asyncio.Task]:
         tasks.append(("airco-timers", aircontimer.run))
     if SELECTED.get("battery"):
         tasks.append(("slim laden", batterycontrol.run))
+        tasks.append(("batterijwacht", batterywatch.run))
     if config.push_enabled:
         tasks.append(("meldingen", notifier.run))
     if weather.enabled() and not config.demo:
@@ -436,20 +437,35 @@ async def aircon_set(unit_id: str, request: Request) -> dict[str, Any]:
 
 @app.get("/api/battery")
 def battery_view() -> dict[str, Any]:
-    return batterycontrol.controller.view()
+    return _battery_view()
+
+
+def _battery_view() -> dict[str, Any]:
+    view = batterycontrol.controller.view()
+    if state.battery.configured:
+        view["watch"] = batterywatch.watch.view()
+    return view
 
 
 @app.post("/api/battery")
 async def battery_set(request: Request) -> dict[str, Any]:
-    """{"on": false} zet slim laden uit; de batterij regelt zichzelf dan weer."""
+    """{"on": false} zet slim laden uit; de batterij regelt zichzelf dan weer.
+    {"min_soc": 20, "grid_max_soc": 80} zet de grenzen voor slim laden."""
     if config.battery_control == "uit" or not state.battery.configured:
         raise HTTPException(403, "Slim laden staat niet ingesteld (BATTERY_CONTROL).")
-    on = (await _json_body(request)).get("on")
-    if not isinstance(on, bool):
+    body = await _json_body(request)
+    choices = {"min_soc": batterycontrol.MIN_CHOICES, "grid_max_soc": batterycontrol.GRID_MAX_CHOICES}
+    changes = {k: body[k] for k in choices if k in body}
+    on = body.get("on")
+    if (on is None and not changes) or (on is not None and not isinstance(on, bool)) or any(
+            type(v) is not int or v not in choices[k] for k, v in changes.items()):
         raise HTTPException(400, "Ongeldig verzoek.")
-    await batterycontrol.set_on(on)
-    view = batterycontrol.controller.view()
-    if not on and view["doing"] != "auto":
+    if changes:
+        await batterycontrol.set_limits(changes)
+    if on is not None:
+        await batterycontrol.set_on(on)
+    view = await asyncio.to_thread(_battery_view)
+    if on is False and view["doing"] != "auto":
         raise HTTPException(502, "De batterij antwoordt niet. We blijven het proberen.")
     return view
 

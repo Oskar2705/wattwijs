@@ -72,6 +72,7 @@ class Sim:
         self.soc_wh = CAPACITY_WH * 0.45
         self.battery = battery  # BATTERY_INTEGRATION=none: de demo van een huis zonder batterij
         self.live = live
+        self.max_soc = config.battery_max_soc
         self.command = "auto"  # wat app/batterycontrol.py vroeg: auto, hold of charge
 
     def step(self, t: datetime, dt: float) -> dict[str, float]:
@@ -86,7 +87,7 @@ class Sim:
         elif self.command == "hold":
             batt = 0.0
         elif self.command == "charge":
-            batt = config.battery_charge_w if soc_pct < config.battery_max_soc else 0.0
+            batt = config.battery_charge_w if soc_pct < self.max_soc else 0.0
         elif surplus > 50 and soc_pct < 100:
             batt = min(surplus, 2400.0)
         elif surplus < -50 and soc_pct > 10:
@@ -193,6 +194,9 @@ async def run(src: Source) -> None:
         last = now
         state.grid.update(grid_w=v["grid"], power_w=abs(v["grid"]))
         if sim.battery:
+            state.battery.values["steering"] = "zelf" if config.battery_control == "aan" else "ai"
+            if sim.command != "auto":
+                state.battery.values["steering"] = "eigen"
             state.battery.update(
                 grid_w=v["grid"], battery_w=v["batt"], battery_ac_w=-v["batt"], pv_w=0.0, soc=v["soc"]
             )
@@ -218,6 +222,7 @@ async def run_battery(src: Source) -> None:
     async def control(_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         await asyncio.sleep(0.5)
         sim.command = changes["mode"]
+        sim.max_soc = changes.get("max_soc") or config.battery_max_soc
         return {"mode": changes["mode"], "until": changes.get("until") or 0}
 
     src.control = control

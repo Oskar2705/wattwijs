@@ -121,16 +121,30 @@
 
       <div class="card batt-card" id="battCard" hidden>
         <div class="card-head">
-          <h3 id="battTitle">Slim laden</h3>
-          <p class="hint" id="battHint"></p>
+          <h3>Thuisbatterij</h3>
         </div>
-        <p class="batt-text" id="battText"></p>
-        <div class="legend" id="battLegend"></div>
-        <div class="batt-bar" id="battBar" aria-hidden="true"></div>
-        <div class="batt-ticks" id="battTicks" aria-hidden="true"></div>
-        <ul class="batt-plan" id="battPlan"></ul>
-        <p class="batt-error" id="battError" role="status" hidden></p>
-        <button class="btn ghost" id="battBtn" type="button"></button>
+        <p class="batt-text" id="battWho"></p>
+        <p class="batt-error" id="battWarn" role="status" hidden></p>
+        <div class="money batt-tiles" id="battTiles"></div>
+        <div class="batt-smart" id="battSmart" hidden>
+          <div class="card-head">
+            <h3 id="battTitle">Slim laden</h3>
+            <p class="hint" id="battHint"></p>
+          </div>
+          <p class="batt-text" id="battText"></p>
+          <p class="batt-text batt-sun" id="battSun" hidden></p>
+          <div class="legend" id="battLegend"></div>
+          <div class="batt-bar" id="battBar" aria-hidden="true"></div>
+          <div class="batt-ticks" id="battTicks" aria-hidden="true"></div>
+          <ul class="batt-plan" id="battPlan"></ul>
+          <div class="batt-limits" id="battLimits">
+            <label>Bewaar altijd minstens <select id="battMin"></select></label>
+            <label>Laad van het net tot <select id="battMax"></select></label>
+            <p class="hint">Zonnestroom mag de batterij altijd helemaal vullen.</p>
+          </div>
+          <p class="batt-error" id="battError" role="status" hidden></p>
+          <button class="btn ghost" id="battBtn" type="button"></button>
+        </div>
       </div>
 
       <div class="section-head">

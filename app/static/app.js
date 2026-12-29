@@ -650,18 +650,43 @@ function battLine(b) {
   const [lo, hi] = [nl0.format(b.low * 100), nl0.format(b.high * 100)];
   const price = lo === hi ? `${lo} cent` : `${lo} tot ${hi} cent`;
   if (b.action === "charge") return `laden van het net voor ${price}, tot ${pct(b.soc)}`;
+  if (b.action === "hold" && b.sun) return `wachten met laden, er komt nog genoeg zon of goedkope stroom`;
   if (b.action === "hold") return `stroom bewaren, het huis gebruikt het net (${price})`;
   return `regelt zichzelf, daarna nog ${pct(b.soc)}`;
 }
 
+/* Wie stuurt de batterij, wat deed hij vandaag en wat leverde hij op. Staat er ook als de app alleen meekijkt. */
+function renderBattWatch(w) {
+  $("#battWho").hidden = w.online && !w.text;
+  $("#battWho").textContent = w.online ? w.text || "" : "De batterij geeft nu geen gegevens door.";
+  $("#battWarn").hidden = !w.warning;
+  $("#battWarn").textContent = w.warning || "";
+  const t = w.today;
+  const tile = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
+  const kwh = (wh) => `${fmtKwh(wh, false)}<small>kWh</small>`;
+  const from = t.grid_wh < 50 ? (t.sun_wh < 50 ? "" : "van de zon") : `${fmtKwh(t.grid_wh)} van het net${t.grid_price == null ? "" : ` voor gemiddeld ${cent(t.grid_price)}`}${t.sun_wh < 50 ? "" : `, ${fmtKwh(t.sun_wh)} van de zon`}`;
+  $("#battTiles").innerHTML = [
+    tile("Vandaag geladen", kwh(t.grid_wh + t.sun_wh), from),
+    tile("Vandaag geleverd", kwh(t.out_wh), t.out_price == null ? "" : `stroom kostte toen gemiddeld ${cent(t.out_price)}`),
+    t.month == null ? "" : tile(t.month < 0 ? "Deze maand gekost" : "Deze maand bespaard", eur(Math.abs(t.month)), "schatting; stroom die nog in de batterij zit telt niet mee"),
+  ].join("");
+}
+
 function renderBattery() {
   const d = battBox.data, card = $("#battCard");
-  card.hidden = !d || d.mode === "uit";
+  card.hidden = !d || !d.watch;
   if (card.hidden) return;
-  $("#battTitle").textContent = d.mode === "proef" ? "Slim laden (proef)" : "Slim laden";
-  $("#battHint").textContent = d.mode === "proef" ? "Dit is het plan. De app stuurt de batterij nog niet."
+  renderBattWatch(d.watch);
+  $("#battSmart").hidden = d.mode === "uit";
+  if (d.mode === "uit") return;
+  $("#battTitle").textContent = d.mode === "proef" ? "Ons eigen plan (proef)" : "Slim laden";
+  $("#battHint").textContent = d.mode === "proef" ? "Zo zou de app de batterij sturen. Hij stuurt nog niets."
     : d.on && d.gain > 0 ? `Verwacht voordeel van dit plan: ${eur(d.gain)}` : "";
   $("#battText").textContent = d.text;
+  $("#battSun").hidden = !d.sun;
+  $("#battSun").textContent = d.sun || "";
+  battSelect("#battMin", d.limits.lowest, 50, d.limits.min_soc);
+  battSelect("#battMax", 50, d.limits.highest, d.limits.grid_max_soc);
   const err = battBox.msg || d.error;
   $("#battError").hidden = !err;
   $("#battError").textContent = err || "";
@@ -689,12 +714,21 @@ function renderBattery() {
     `<li><b>${b.start === x0 ? "nu" : `${dayWord(b.start) === "vandaag" ? "" : `${dayWord(b.start)} `}${clock(b.start)}`} tot ${clock(b.end)}</b><span>${battLine(b)}</span></li>`).join("");
 }
 
-async function toggleBattery() {
-  const on = !battBox.data.on;
+function battSelect(id, lo, hi, value) {
+  const el = $(id);
+  el.disabled = battBox.busy;
+  if (document.activeElement === el && !battBox.busy) return;  // niet onder iemands vinger veranderen
+  const opts = new Set([lo, value, hi]);
+  for (let v = Math.ceil(lo / 10) * 10; v <= hi; v += 10) opts.add(v);
+  el.innerHTML = [...opts].sort((a, b) => a - b).map((v) => `<option value="${v}">${v}%</option>`).join("");
+  el.value = value;
+}
+
+async function sendBattery(changes) {
   battBox.busy = true; battBox.msg = "";
   renderBattery();
   try {
-    battBox.data = await postJSON("/api/battery", { on });
+    battBox.data = await postJSON("/api/battery", changes);
   } catch (e) {
     battBox.msg = `Dat lukte niet: ${e.message}`;
     battBox.data = await getJSON("/api/battery").catch(() => battBox.data);
@@ -702,7 +736,9 @@ async function toggleBattery() {
   battBox.busy = false;
   renderBattery();
 }
-$("#battBtn").addEventListener("click", toggleBattery);
+$("#battBtn").addEventListener("click", () => sendBattery({ on: !battBox.data.on }));
+$("#battMin").addEventListener("change", (ev) => sendBattery({ min_soc: +ev.target.value }));
+$("#battMax").addEventListener("change", (ev) => sendBattery({ grid_max_soc: +ev.target.value }));
 
 /* ================= geschiedenis ================= */
 const hist = { mode: "hour", key: localDate(), data: null, curve: null, fire: new Set(), table: false, view: "bars" };
