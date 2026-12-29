@@ -6,6 +6,9 @@ Per kwartier zijn er drie standen:
     charge  laden van het net, omdat stroom nu goedkoop is
     hold    niets doen: de lading is straks meer waard
 
+Zonnestroom gaat voor de prijs: is er zon over, dan is `hold` geen keuze en gaat het overschot de batterij
+in zolang die niet vol is, ook als stroom op dat moment duur is.
+
 Terugleveren vanuit de batterij zit er bewust niet bij. Over stroom van het net is energiebelasting
 betaald, en die krijg je bij verkoop niet terug.
 
@@ -94,8 +97,9 @@ def simulate(slots: list[dict[str, Any]], actions: list[str], wh: float, b: Batt
     return total, levels
 
 
-def _smooth(actions: list[str], value: Callable[[list[str]], float]) -> list[str]:
-    """Haalt korte uitstapjes weg die (bijna) niets opleveren. `value` = kosten van een reeks standen."""
+def _smooth(actions: list[str], value: Callable[[list[str]], float], sunny: list[bool]) -> list[str]:
+    """Haalt korte uitstapjes weg die (bijna) niets opleveren. `value` = kosten van een reeks standen.
+    `sunny`: kwartieren met zon over; daar mag geen `hold` komen."""
     now = value(actions)
     i = 0
     while i < len(actions):
@@ -104,8 +108,10 @@ def _smooth(actions: list[str], value: Callable[[list[str]], float]) -> list[str
             j += 1
         if j - i <= SHORT_RUN and len(actions) > j - i:
             near = {actions[k] for k in (i - 1, j) if 0 <= k < len(actions)}
+            if any(sunny[i:j]):
+                near.discard("hold")
             tries = [(value(t), t) for t in (actions[:i] + [a] * (j - i) + actions[j:] for a in sorted(near))]
-            c, t = min(tries)
+            c, t = min(tries, default=(float("inf"), actions))
             if c <= now + SMOOTH_EUR:
                 actions, now = t, c
                 while i > 0 and actions[i - 1] == actions[i]:
@@ -133,7 +139,7 @@ def plan(slots: list[dict[str, Any]], soc: float, b: Battery) -> dict[str, Any]:
 
     def best(s: dict[str, Any], wh: float, v: list[float]) -> tuple[float, str]:
         out = None
-        for a in ("auto", "hold", "charge"):
+        for a in ("auto", "charge") if s["net_wh"] < 0 else ("auto", "hold", "charge"):
             nxt, g = step(a, wh, s["net_wh"], b)
             c = cost(s, g) + _penalty(a, wh, nxt, b) + future(v, nxt)
             if out is None or c < out[0] - 1e-9:
@@ -155,7 +161,7 @@ def plan(slots: list[dict[str, Any]], soc: float, b: Battery) -> dict[str, Any]:
         c, lv = simulate(slots, todo, start, b)
         return c - lv[-1] * left
 
-    actions = _smooth(actions, value)
+    actions = _smooth(actions, value, [s["net_wh"] < 0 for s in slots])
     auto = ["auto"] * len(slots)
     c_auto, l_auto = simulate(slots, auto, start, b)
     c_plan, levels = simulate(slots, actions, start, b)
@@ -183,11 +189,11 @@ def blocks(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for s in slots:
         last = out[-1] if out else None
         if last and last["action"] == s["action"] and last["end"] == s["ts"]:
-            last.update(end=s["ts"] + QUARTER, soc=s["soc"], sun=last["sun"] or s["net_wh"] < 0,
+            last.update(end=s["ts"] + QUARTER, soc=s["soc"],
                         low=min(last["low"], s["all_in"]), high=max(last["high"], s["all_in"]))
         else:
             out.append({"action": s["action"], "start": s["ts"], "end": s["ts"] + QUARTER, "soc": s["soc"],
-                        "low": s["all_in"], "high": s["all_in"], "sun": s["net_wh"] < 0})
+                        "low": s["all_in"], "high": s["all_in"]})
     return out
 
 

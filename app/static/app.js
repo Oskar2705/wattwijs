@@ -650,7 +650,6 @@ function battLine(b) {
   const [lo, hi] = [nl0.format(b.low * 100), nl0.format(b.high * 100)];
   const price = lo === hi ? `${lo} cent` : `${lo} tot ${hi} cent`;
   if (b.action === "charge") return `laden van het net voor ${price}, tot ${pct(b.soc)}`;
-  if (b.action === "hold" && b.sun) return `wachten met laden, er komt nog genoeg zon of goedkope stroom`;
   if (b.action === "hold") return `stroom bewaren, het huis gebruikt het net (${price})`;
   return `regelt zichzelf, daarna nog ${pct(b.soc)}`;
 }
