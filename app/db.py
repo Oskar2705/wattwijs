@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS battery_modes (
     regs TEXT NOT NULL              -- JSON met de gelezen registers
 );
 
+CREATE TABLE IF NOT EXISTS battery_slots (
+    ts INTEGER PRIMARY KEY,         -- moment waarop de tijdvakken van de fabrikant veranderden (UTC)
+    regs TEXT NOT NULL              -- JSON met de gelezen registers
+);
+
 CREATE TABLE IF NOT EXISTS dw_hour (
     ts INTEGER PRIMARY KEY,         -- begin van het uur, unix-tijd (UTC)
     day TEXT NOT NULL,              -- lokale datum

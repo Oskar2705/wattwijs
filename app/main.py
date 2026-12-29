@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aircontimer, backup, batterycontrol, batterywatch, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
+from . import aircontimer, backup, batterycontrol, batteryview, batterywatch, daylight, heating_stats, integrations, mailer, notifier, panels, prices, push, recorder, weather
 from .config import config
 from .db import ENERGY_COLS, consumption_wh, get_db, month_days, self_sufficiency
 from .state import state
@@ -444,6 +444,7 @@ def _battery_view() -> dict[str, Any]:
     view = batterycontrol.controller.view()
     if state.battery.configured:
         view["watch"] = batterywatch.watch.view()
+        view["chart"] = batteryview.view()
     return view
 
 

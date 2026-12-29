@@ -193,16 +193,18 @@ main { max-width: 1120px; margin: 0 auto; padding: .5rem 1.25rem 2rem; }
 .chart .nowlabel { font-size: 12px; font-weight: 700; fill: var(--ink); }
 .chart .daysep { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 4 4; }
 .chart .daylabel { font-size: 12px; fill: var(--ink-3); }
+.chart-price.with-batt { height: 380px; }
+.chart .battpct { font-size: 12px; font-weight: 700; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.chart .paneltitle { font-size: 12.5px; font-weight: 700; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
+.price-batt { margin-top: .6rem; }
+.price-batt .money.batt-tiles { margin-top: .8rem; }
+.price-batt .hint + .hint { margin-top: .4rem; }
 .price-tips { list-style: none; margin: .8rem 0 0; padding: 0; display: grid; gap: .45rem; }
 .price-tips li { display: grid; grid-template-columns: 1.4rem 1fr; gap: .5rem; align-items: start; }
 .price-tips svg { width: 1.2rem; height: 1.2rem; margin-top: .15rem; color: var(--ink-3); }
 .price-tips li.warn svg { color: var(--critical); }
 .batt-card { margin-top: 1.2rem; }
 .batt-text { margin: .2rem 0 .9rem; max-width: 60ch; }
-.batt-bar { display: flex; height: 1.5rem; border-radius: 6px; overflow: hidden; background: var(--grid-line); gap: 2px; }
-.batt-bar i { background: var(--c); min-width: 2px; }
-.batt-ticks { position: relative; height: 1.3rem; font-size: .75rem; color: var(--ink-3); }
-.batt-ticks span { position: absolute; top: .25rem; transform: translateX(-50%); white-space: nowrap; }
 .batt-plan { list-style: none; margin: .6rem 0 1rem; padding: 0; display: grid; gap: .35rem; }
 .batt-plan li { display: grid; grid-template-columns: 12.5rem 1fr; gap: 0 .8rem; }
 .batt-plan b { font-variant-numeric: tabular-nums; }

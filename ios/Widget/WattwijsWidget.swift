@@ -120,10 +120,13 @@ struct LiveWidgetView: View {
         // Zelfde grens als in de webapp. Bij oude cijfers weten we niet wat de batterij nu doet.
         let power = entry.stale ? 0 : (s.batteryW ?? 0)
         let charging = power > 25
-        let label = charging ? "Batterij laadt" : power < -25 ? "Batterij levert" : "Batterij"
+        // Het teken ervoor zegt al dat het om de batterij gaat; zo past het vermogen erbij.
+        let label = charging ? "Laadt \(Fmt.power(power))" : power < -25 ? "Levert \(Fmt.power(power))" : "Batterij"
         let step = Int(((s.batterySoc ?? 0) / 25).rounded()) * 25
         return line(charging ? "bolt.fill" : "battery.\(min(max(step, 0), 100))", .widgetBattery, label,
                     Fmt.percent(s.batterySoc), nil, part(s.batterySoc, 100), scale, upright: !charging)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(label == "Batterij" ? label : "Batterij, \(label)"), \(Fmt.percent(s.batterySoc)) vol"))
     }
 
     private func line(_ icon: String, _ color: Color, _ label: String, _ value: String, _ unit: String?,
