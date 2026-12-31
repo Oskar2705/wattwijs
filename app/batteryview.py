@@ -12,8 +12,11 @@ doet, want "regelt zichzelf" zegt niemand iets:
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import batterycontrol, batteryplan
@@ -22,7 +25,12 @@ from .config import config
 from .db import get_db
 from .state import state
 
+log = logging.getLogger(__name__)
+
 QUARTER = batteryplan.QUARTER
+SAVE_EVERY_S = 60
+# Soort tijdvak in de app van de fabrikant, afgeleid uit zijn app en wat de batterij daarna deed.
+MAKER_KINDS = {"1": "laden", "0": "leveren", "3": "zon"}
 IDLE_W = 40  # minder dan dit is stilstaan
 SHORT_S = 2 * QUARTER  # zo'n korte onderbreking hoort bij wat ervoor kwam
 
@@ -119,10 +127,15 @@ def saved_today(past: list[dict[str, Any]], soc: float, now: float, b: batterypl
     return round(value + (soc - past[0]["soc"]) / 100 * b.capacity_wh * max(min(prices), 0.0) / 1000 * b.one_way, 2)
 
 
+def measured(day: str) -> list[dict[str, Any]]:
+    """Per kwartier hoe vol de batterij was en wat hij deed."""
+    return [{"ts": r["ts"], "soc": r["soc"], "w": r["battery_w"], "does": _did(r)}
+            for r in get_db().curve(day, QUARTER) if r["soc"] is not None]
+
+
 def view(now: float | None = None) -> dict[str, Any]:
     now = now or time.time()
-    past = [{"ts": r["ts"], "soc": r["soc"], "w": r["battery_w"], "does": _did(r)}
-            for r in get_db().curve(_day(now), QUARTER) if r["soc"] is not None]
+    past = measured(_day(now))
     out: dict[str, Any] = {"past": past, "plan": [], "steps": [], "savings": [], "now": None,
                            "saved_today": None, "savings_from": None}
     c, soc = batterycontrol.controller, state.battery.get("soc", now)
@@ -140,3 +153,99 @@ def view(now: float | None = None) -> dict[str, Any]:
     out.update(plan=[{k: q[k] for k in ("ts", "soc", "w", "does")} for q in quarters],
                steps=steps(quarters, soc), savings=savings(quarters, soc, b))
     return out
+
+
+# ---------------- geschiedenis: plan en werkelijkheid ----------------
+
+
+def _bounds(day: str) -> tuple[int, int]:
+    d = date.fromisoformat(day)
+    a, b = (datetime(x.year, x.month, x.day, tzinfo=config.tz) for x in (d, d + timedelta(days=1)))
+    return int(a.timestamp()), int(b.timestamp())
+
+
+def save_plan(now: float) -> bool:
+    """Bewaart het eerste plan van vandaag, zodat later te zien is wat we van plan waren. Eén keer per dag:
+    latere plannen beginnen steeds bij wat de batterij intussen deed en zeggen dus minder."""
+    c, day = batterycontrol.controller, _day(now)
+    soc = state.battery.get("soc", now)
+    slots = (c.plan or {}).get("slots") or []
+    # Net na middernacht ligt er soms nog het plan van gisteren.
+    if config.battery_control == "uit" or c.paused() or soc is None or not slots or _day(slots[0]["ts"]) != day:
+        return False
+    if get_db().q("SELECT 1 FROM battery_plan_day WHERE day = ?", (day,)):
+        return False
+    quarters = [{k: q[k] for k in ("ts", "soc", "w", "does")}
+                for q in forecast(slots, soc, batterycontrol.battery()) if _day(q["ts"]) == day]
+    get_db().x("INSERT OR IGNORE INTO battery_plan_day(day, made, quarters) VALUES(?,?,?)",
+               (day, int(now), json.dumps(quarters)))
+    return True
+
+
+def _window(regs: dict[str, str], hhmm: str) -> tuple[str, int | None] | None:
+    """(soort, streefniveau) van het tijdvak van de fabrikant waar dit tijdstip in valt."""
+    for text in regs.values():
+        f = str(text).split(",")
+        if len(f) < 11 or f[0] != "1" or not f[1] <= hhmm <= f[2]:
+            continue
+        kind = MAKER_KINDS.get(f[5], "onbekend")
+        try:
+            return kind, int(float(f[9 if kind == "laden" else 10])) if kind in ("laden", "leveren") else None
+        except ValueError:
+            return "onbekend", None
+    return None
+
+
+def maker_windows(day: str, now: float) -> list[dict[str, Any]]:
+    """Het plan van de app van de fabrikant op deze dag, met wat de batterij in elk tijdvak echt deed.
+    Alleen voor kwartieren waarvan we het plan kenden en waarin zijn AI-stand aan stond."""
+    a, b = _bounds(day)
+    db = get_db()
+
+    def history(table: str, col: str) -> list[tuple[int, str]]:
+        old = db.q(f"SELECT ts, {col} AS v FROM {table} WHERE ts < ? ORDER BY ts DESC LIMIT 1", (a,))
+        return [(r["ts"], r["v"]) for r in old + db.q(
+            f"SELECT ts, {col} AS v FROM {table} WHERE ts >= ? AND ts < ? ORDER BY ts", (a, b))]
+
+    plans = [(ts, json.loads(v)) for ts, v in history("battery_slots", "regs")]
+    modes = history("battery_modes", "mode")
+    out: list[dict[str, Any]] = []
+    for q in range(a, b, QUARTER):
+        at = lambda rows: next((v for ts, v in reversed(rows) if ts < q + QUARTER), None)  # noqa: B023, E731
+        regs = at(plans)
+        if not regs or at(modes) != "ai":
+            continue
+        w = _window(regs, datetime.fromtimestamp(q, config.tz).strftime("%H:%M"))
+        if w is None:
+            continue
+        if out and out[-1]["end"] == q and (out[-1]["kind"], out[-1]["target"]) == w:
+            out[-1]["end"] = q + QUARTER
+        else:
+            out.append({"start": q, "end": q + QUARTER, "kind": w[0], "target": w[1]})
+    for w in out:
+        rows = db.q("SELECT soc, charge_wh, discharge_wh FROM minute WHERE ts >= ? AND ts < ? AND soc IS NOT NULL "
+                    "ORDER BY ts", (w["start"], w["end"]))
+        w["done"] = None if not rows else {
+            "from": rows[0]["soc"], "to": rows[-1]["soc"], "busy": w["end"] > now,
+            "in_wh": round(sum(r["charge_wh"] or 0 for r in rows)), "out_wh": round(sum(r["discharge_wh"] or 0 for r in rows))}
+    return out
+
+
+def day_view(day: str, now: float | None = None) -> dict[str, Any]:
+    """Eén dag: gemeten, het plan van de fabrikant en ons eigen plan van die ochtend."""
+    a, b = _bounds(day)
+    own = get_db().q("SELECT made, quarters FROM battery_plan_day WHERE day = ?", (day,))
+    return {"day": day, "start": a, "end": b, "past": measured(day), "maker": maker_windows(day, now or time.time()),
+            "plan": json.loads(own[0]["quarters"]) if own else [], "plan_made": own[0]["made"] if own else None,
+            "mode": config.battery_control}
+
+
+async def run() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(save_plan, time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Batterijplan bewaren")
+        await asyncio.sleep(SAVE_EVERY_S)

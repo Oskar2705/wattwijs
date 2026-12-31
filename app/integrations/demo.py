@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import random
 import time
@@ -179,6 +180,12 @@ def backfill_history(days: int = 45) -> None:
              *[acc.energy[c] for c in HEAT_ENERGY_COLS], *[p[c] for c in CLIMATE_COLS])
         )
     db.write_minutes(rows)
+    if s.battery:  # het plan van de fabrikant, zoals de echte batterij het geeft
+        off = "0,00:00,00:00,1000,500,0,0,0,0,100,10"
+        slots = {"3003": "1,00:00,08:59,0,0,3,0,0,0,99,10", "3004": "1,09:00,15:59,0,5500,1,0,0,0,100,10",
+                 "3005": "1,16:00,23:59,0,0,0,0,0,0,99,10", "3006": off}
+        db.x("INSERT OR REPLACE INTO battery_slots(ts, regs) VALUES(?,?)", (start, json.dumps(slots, sort_keys=True)))
+        db.x("INSERT OR REPLACE INTO battery_modes(ts, mode, regs) VALUES(?,?,?)", (start, "ai", "{}"))
     sim.soc_wh = s.soc_wh
 
 

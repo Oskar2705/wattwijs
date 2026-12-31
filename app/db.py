@@ -124,6 +124,12 @@ CREATE TABLE IF NOT EXISTS battery_slots (
     regs TEXT NOT NULL              -- JSON met de gelezen registers
 );
 
+CREATE TABLE IF NOT EXISTS battery_plan_day (
+    day TEXT PRIMARY KEY,           -- lokale datum
+    made INTEGER NOT NULL,          -- wanneer dit plan is bewaard (UTC): het eerste plan van die dag
+    quarters TEXT NOT NULL          -- JSON: per kwartier ts, soc, w en does (zie app/batteryview.py)
+);
+
 CREATE TABLE IF NOT EXISTS dw_hour (
     ts INTEGER PRIMARY KEY,         -- begin van het uur, unix-tijd (UTC)
     day TEXT NOT NULL,              -- lokale datum

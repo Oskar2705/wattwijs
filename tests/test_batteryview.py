@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import tempfile
 from datetime import datetime
@@ -151,3 +152,58 @@ def test_reads_maker_slots_only_in_ai_mode_and_rarely(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(aecc.run(src))
     assert len(asked) == 1 and src.values["slots"] is None
+
+
+# ---------------- geschiedenis ----------------
+
+SLOTS = {"3003": "1,00:00,05:59,0,5500,1,0,0,0,65,10", "3004": "1,06:00,07:59,0,5500,1,0,0,0,100,10",
+         "3005": "1,08:00,22:59,0,0,0,0,0,0,99,10", "3006": "1,23:00,23:59,0,0,3,0,0,0,99,10",
+         "3007": "0,00:00,00:00,1000,500,0,0,0,0,100,10"}
+
+
+def put(db, table, ts, value):
+    if table == "battery_slots":
+        db.x("INSERT INTO battery_slots(ts, regs) VALUES(?,?)", (ts, json.dumps(value)))
+    else:
+        db.x("INSERT INTO battery_modes(ts, mode, regs) VALUES(?,?,'{}')", (ts, value))
+
+
+def test_maker_plan_next_to_what_happened(rig):
+    put(rig.db, "battery_modes", T0 - 86400, "ai")
+    put(rig.db, "battery_slots", T0 - 86400, SLOTS)
+    d = batteryview.day_view("2027-01-12", NOW)
+    assert [(w["kind"], w["target"]) for w in d["maker"]] == [("laden", 65), ("laden", 100), ("leveren", 10), ("zon", None)]
+    assert d["maker"][0]["start"] == T0 and d["maker"][0]["end"] == NOW and d["maker"][-1]["end"] == T0 + 86400
+    done = d["maker"][0]["done"]
+    assert done["from"] == 10 and 59 < done["to"] <= 60 and done["in_wh"] == round(360 * 7.95) and not done["busy"]
+    assert d["maker"][1]["done"] is None and len(d["past"]) == 24
+
+
+def test_maker_plan_only_when_known_and_steering(rig):
+    assert batteryview.day_view("2027-01-12", NOW)["maker"] == []
+    put(rig.db, "battery_modes", T0, "ai")
+    put(rig.db, "battery_slots", T0 + 2 * 3600, SLOTS)  # pas vanaf 02:00 bekend
+    put(rig.db, "battery_slots", T0 + 4 * 3600, {**SLOTS, "3003": "1,00:00,05:59,0,5500,1,0,0,0,80,10"})
+    put(rig.db, "battery_modes", T0 + 5 * 3600, "zelf")  # vanaf 05:00 stuurt de AI-stand niet meer
+    w = batteryview.day_view("2027-01-12", NOW)["maker"]
+    assert [(x["start"] - T0, x["end"] - T0, x["target"]) for x in w] == [(7200, 14400, 65), (14400, 18000, 80)]
+    assert batteryview._window({"3003": "1,00:00,23:59,0,0,7,0,0,0,99,10"}, "12:00") == ("onbekend", None)
+    assert batteryview._window({"3003": "rommel"}, "12:00") is None
+
+
+def test_first_plan_of_the_day_is_kept(rig, monkeypatch):
+    c = batterycontrol.controller
+    rig.updated = T0 + 30
+    c.plan = {"slots": [{**s, "ts": s["ts"] - 86400} for s in winter()]}
+    assert not batteryview.save_plan(T0 + 30)  # nog het plan van gisteren
+    c.plan = {"slots": winter()}
+    assert batteryview.save_plan(T0 + 30)
+    first = batteryview.day_view("2027-01-12", NOW)["plan"]
+    assert len(first) == 96 and first[0]["ts"] == T0
+    c.plan = {"slots": winter()[8:]}
+    rig.updated = T0 + 7200
+    assert not batteryview.save_plan(T0 + 7200)
+    assert batteryview.day_view("2027-01-12", NOW)["plan"] == first
+    monkeypatch.setattr(config, "battery_control", "uit")
+    rig.db.x("DELETE FROM battery_plan_day")
+    assert not batteryview.save_plan(T0 + 7200)

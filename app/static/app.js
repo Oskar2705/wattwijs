@@ -870,14 +870,16 @@ function keyLabel(mode, key) {
 async function loadHistory() {
   const [mode, key] = [hist.mode, hist.key];
   const range = mode === "hour" ? [key, key] : mode === "day" ? [`${key}-01`, localDate(new Date(+key.slice(0, 4), +key.slice(5, 7), 0, 12))] : null;
-  const [data, curve, fire] = await Promise.all([
+  const [data, curve, fire, batt] = await Promise.all([
     getJSON(`/api/history?mode=${mode}&key=${key}`),
     mode === "hour" ? getJSON(`/api/curve?day=${key}`).catch(() => null) : null,
     range ? getJSON(`/api/fire?start=${range[0]}&end=${range[1]}`).catch(() => ({ days: [] })) : { days: [] },
+    mode === "hour" && live && live.now.battery_configured ? getJSON(`/api/battery/day?day=${key}`).catch(() => null) : null,
   ]);
   if (mode !== hist.mode || key !== hist.key) return; // intussen verder geklikt
   hist.data = data;
   hist.curve = curve;
+  hist.batt = batt;
   hist.fire = new Set(fire.days);
   drawHistory();
 }
@@ -888,9 +890,106 @@ function bucketLabel(mode, b, long = false) {
   return new Date(b + "-15T12:00:00").toLocaleDateString("nl-NL", { month: long ? "long" : "short" });
 }
 
+/* Eén dag: wat was het plan van de batterij en wat deed hij echt. */
+const MAKER = {
+  laden: { label: (w) => `laden tot ${w.target}%`, does: "net" },
+  leveren: { label: (w) => `leveren tot ${w.target}%`, does: "levert" },
+  zon: { label: () => "alleen zonnestroom opslaan", does: "zon" },
+  onbekend: { label: () => "onbekend", does: null },
+};
+
+function drawHistBatt() {
+  const d = hist.batt;
+  $("#histBattCard").hidden = !d || !(d.past.length || d.maker.length || d.plan.length);
+  if ($("#histBattCard").hidden) return;
+  const trial = d.mode !== "aan";
+  const strips = [
+    ["Echt", d.past.map((q) => ({ start: q.ts, end: q.ts + 900, does: q.does }))],
+    ...(d.maker.length ? [["Batterij-app", d.maker.map((w) => ({ ...w, does: MAKER[w.kind].does }))]] : []),
+    ...(d.plan.length ? [["Ons plan", d.plan.map((q) => ({ start: q.ts, end: q.ts + 900, does: q.does }))]] : []),
+  ];
+  const used = new Set(strips.flatMap(([, l]) => l.map((q) => q.does)));
+  legend($("#histBattLegend"), [["Gemeten", COLORS.batt], ...(d.plan.length ? [[trial ? "Ons plan (proef)" : "Ons plan", COLORS.batt, true]] : [])]);
+  $("#histBattLegend").insertAdjacentHTML("beforeend", Object.entries(BATT_DOES).filter(([k]) => used.has(k))
+    .map(([, v]) => `<span><i class="box" style="--c:${v.color}"></i>${v.label}</span>`).join(""));
+
+  const host = $("#histBattChart"), f = chartFrame(host), row = 31;  // per strook een naam met de balk eronder
+  const base = f.m.t + f.ih - strips.length * row - 6, top = f.m.t + 14;
+  const sx = (t) => f.m.l + ((t - d.start) / (d.end - d.start)) * f.iw;
+  const sy = (v) => base - (Math.max(0, Math.min(100, v)) / 100) * (base - top);
+  const g = el("g", { class: "axis" }, f.svg);
+  for (const v of [0, 50, 100]) {
+    el("line", { x1: f.m.l, x2: f.m.l + f.iw, y1: sy(v), y2: sy(v), class: v ? "gridl" : "base" }, g);
+    el("text", { x: f.m.l - 8, y: sy(v) + 4, "text-anchor": "end" }, g).textContent = `${v}%`;
+  }
+  for (let t = d.start; t <= d.end; t += 3600) {
+    const h = t === d.end ? 24 : new Date(t * 1000).getHours();
+    if (h % (f.w < 560 ? 6 : 3) === 0) el("text", { x: sx(t), y: f.h - 6, "text-anchor": "middle" }, g).textContent = `${h}:00`;
+  }
+  const line = (pts, dash) => {
+    const p = pts.map((q, i) => `${i && q.t - pts[i - 1].t < 2700 ? "L" : "M"}${sx(q.t).toFixed(1)} ${sy(q.soc).toFixed(1)}`).join("");
+    if (pts.length > 1) el("path", { d: p, fill: "none", stroke: COLORS.batt, "stroke-width": dash ? 2 : 2.5, "stroke-linejoin": "round", ...(dash ? { "stroke-dasharray": "5 3", "stroke-opacity": 0.75 } : {}) }, f.svg);
+  };
+  const real = d.past.map((q) => ({ t: q.ts + 450, soc: q.soc }));
+  line(d.plan.map((q) => ({ t: q.ts + 900, soc: q.soc })), true);
+  line(real);
+  const taken = [];
+  for (const p of turningPoints(real)) {
+    const x = Math.max(f.m.l + 16, Math.min(sx(p.t), f.m.l + f.iw - 14));
+    const y = p.top || sy(p.soc) > base - 22 ? sy(p.soc) - 9 : sy(p.soc) + 17;
+    if (taken.some((q) => Math.abs(q.x - x) < 34 && Math.abs(q.y - y) < 14)) continue;
+    taken.push({ x, y });
+    el("circle", { cx: sx(p.t), cy: sy(p.soc), r: 4, fill: COLORS.batt, stroke: "var(--surface)", "stroke-width": 2 }, f.svg);
+    el("text", { x, y, "text-anchor": "middle", class: "battpct" }, f.svg).textContent = pct(p.soc);
+  }
+  strips.forEach(([name, list], k) => {
+    const y = base + 21 + k * row;
+    for (let i = 0; i < list.length;) {
+      let j = i;
+      while (j + 1 < list.length && list[j + 1].does === list[i].does && list[j + 1].start === list[j].end) j++;
+      const kind = BATT_DOES[list[i].does];
+      if (kind) el("rect", { x: sx(list[i].start), y, width: Math.max(sx(list[j].end) - sx(list[i].start) - 1, 1.5), height: 10, rx: 2, fill: kind.color }, f.svg);
+      i = j + 1;
+    }
+    el("text", { x: f.m.l, y: y - 4, class: "striplabel" }, f.svg).textContent = name;
+  });
+  const hit = el("rect", { x: f.m.l, y: f.m.t, width: f.iw, height: f.ih, fill: "transparent" }, f.svg);
+  const move = (ev) => {
+    const r = f.svg.getBoundingClientRect();
+    const t = d.start + (((ev.clientX - r.left) / r.width) * f.w - f.m.l) / f.iw * (d.end - d.start);
+    const q = d.past.find((x) => t >= x.ts && t < x.ts + 900), p = d.plan.find((x) => t >= x.ts && t < x.ts + 900);
+    const w = d.maker.find((x) => t >= x.start && t < x.end);
+    if (!q && !p && !w) return hideTip();
+    const does = q && BATT_DOES[q.does];
+    const own = p && BATT_DOES[p.does];
+    showTip(`<b>${clock(Math.floor(t / 900) * 900)}</b>` +
+      (q ? tipRow(COLORS.batt, "Batterij vol", pct(q.soc)) + tipRow(does ? does.color : "var(--rule)", does ? does.label : "Stond stil", does ? fmtW(q.w) : "") : "") +
+      (w ? tipRow("var(--rule)", "Plan batterij-app", MAKER[w.kind].label(w)) : "") +
+      (p ? tipRow(own ? own.color : "var(--rule)", `Ons plan: ${own ? own.label.toLowerCase() : p.does === "bewaart" ? "bewaren" : "stilstaan"}`, pct(p.soc)) : ""), ev.clientX, ev.clientY);
+  };
+  hit.addEventListener("pointermove", move);
+  hit.addEventListener("pointerdown", move);
+  hit.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") hideTip(); });
+
+  const notes = [];
+  if (!d.maker.length) notes.push("Voor deze dag is het plan van de batterij-app niet bewaard.");
+  if (d.plan.length && trial) notes.push("Ons plan is een proef: de batterij volgde het niet.");
+  if (d.plan.length && d.plan_made - d.start > 3600) notes.push(`Ons plan is die dag pas om ${clock(d.plan_made)} bewaard.`);
+  $("#histBattNote").hidden = !notes.length;
+  $("#histBattNote").textContent = notes.join(" ");
+  const did = (x) => {
+    if (!x) return "nog niet gemeten";
+    const kwhs = [x.in_wh >= 50 ? `${fmtKwh(x.in_wh)} geladen` : "", x.out_wh >= 50 ? `${fmtKwh(x.out_wh)} geleverd` : ""].filter(Boolean);
+    return `van ${pct(x.from)} naar ${pct(x.to)}${kwhs.length ? `, ${kwhs.join(" en ")}` : ", stond stil"}${x.busy ? " (tot nu toe)" : ""}`;
+  };
+  $("#histBattList").innerHTML = d.maker.map((w) =>
+    `<li><b>${clock(w.start)} tot ${w.end === d.end ? "24:00" : clock(w.end)}</b><span>Plan: ${MAKER[w.kind].label(w)}</span><span>Echt: ${did(w.done)}</span></li>`).join("");
+}
+
 function drawHistory() {
   const d = hist.data;
   if (!d) return;
+  drawHistBatt();
   $("#histLabel").textContent = keyLabel(hist.mode, hist.key) + (hist.mode === "hour" && hist.fire.has(hist.key) ? " 🔥" : "");
   const today = defaultKey(hist.mode);
   $("#histNext").disabled = hist.key >= today;
