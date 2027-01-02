@@ -147,6 +147,7 @@ def start_tasks() -> list[asyncio.Task]:
     if SELECTED.get("battery"):
         tasks.append(("slim laden", batterycontrol.run))
         tasks.append(("batterijwacht", batterywatch.run))
+        tasks.append(("batterijplan bewaren", batteryview.run))
     if config.push_enabled:
         tasks.append(("meldingen", notifier.run))
     if weather.enabled() and not config.demo:
@@ -448,6 +449,12 @@ def _battery_view() -> dict[str, Any]:
         view["watch"] = batterywatch.watch.view()
         view["chart"] = batteryview.view()
     return view
+
+
+@app.get("/api/battery/day")
+def battery_day(day: str | None = None) -> dict[str, Any]:
+    """Voor Geschiedenis: wat de batterij die dag deed, naast het plan."""
+    return batteryview.day_view(_parse_day(day))
 
 
 @app.post("/api/battery")
