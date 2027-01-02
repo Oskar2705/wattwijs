@@ -176,6 +176,7 @@ class Sim:
         self.real, self.wh = real, wh
         self.b = replace(b, charge_w=b.charge_w * 60 / QUARTER, discharge_w=b.discharge_w * 60 / QUARTER)
         self.days: dict[str, float] = {}
+        self.level: dict[str, float] = {}  # lading (Wh) aan het eind van de dag
 
     def minute(self, r: dict[str, Any], action: str) -> None:
         before = self.wh
@@ -185,6 +186,7 @@ class Sim:
             imp, exp = imp + self.real.leak_in, exp + self.real.leak_out
         self.wh = max(self.wh - self.real.idle, 0.0)
         self.days[r["day"]] = self.days.get(r["day"], 0.0) + cost(r, imp, exp)
+        self.level[r["day"]] = self.wh
 
 
 def replay_actual(rows: list[dict[str, Any]], real: Real) -> dict[str, float]:
@@ -272,13 +274,30 @@ def run_ideal(rows: list[dict[str, Any]], prices: list[dict[str, Any]], real: Re
     return sim
 
 
-def rest_price(prices: list[dict[str, Any]]) -> float:
-    """Wat bijladen kost: per dag de goedkoopste twee uur, gemiddeld over de dagen (EUR/kWh)."""
+def rest_values(prices: list[dict[str, Any]], b: Battery) -> dict[str, float]:
+    """Wat 1 kWh in de batterij waard is (EUR). Dat hangt af van wat ermee gebeurt na de laatste dag.
+
+    laag    het huis gebruikt hem op goedkope uren
+    midden  hij bespaart bijladen op goedkope uren; hiermee rekenen we
+    hoog    het huis gebruikt hem op de duurste uren"""
     days: dict[str, list[float]] = {}
     for p in prices:
         days.setdefault(p["day"], []).append(p["all_in"])
-    cheap = [sum(sorted(v)[:8]) / 8 for v in days.values() if len(v) >= 8]
-    return sum(cheap) / len(cheap) if cheap else 0.0
+    full = [sorted(v) for v in days.values() if len(v) >= 16]
+    if not full:
+        return {"laag": 0.0, "midden": 0.0, "hoog": 0.0}
+    cheap = sum(sum(v[:8]) / 8 for v in full) / len(full)
+    dear = sum(sum(v[-8:]) / 8 for v in full) / len(full)
+    return {"laag": cheap * b.one_way, "midden": cheap / b.one_way, "hoog": dear * b.one_way}
+
+
+def settle(days: dict[str, float], level: dict[str, float], begin: float, worth: float) -> dict[str, float]:
+    """Kosten per dag, met wat er die dag in de batterij bij kwam (of uit ging) verrekend."""
+    out = {}
+    for d in sorted(days):
+        out[d] = days[d] - (level[d] - begin) / 1000 * worth
+        begin = level[d]
+    return out
 
 
 # ---------------- samen ----------------
@@ -296,7 +315,7 @@ def compare(first: date, last: date, b: Battery) -> dict[str, Any]:
     b = real.battery
     inside, drift = levels(wide, real)
     n = len(wide) - len(rows)
-    begin, final = inside[n - 1] if n else inside[0], inside[-1]
+    begin = inside[n - 1] if n else inside[0]
     err = [r["soc"] - x / b.capacity_wh * 100 for r, x in zip(wide, inside) if x > b.lo + 0.1 * b.capacity_wh]
     off = sum(err) / len(err) if err else 0.0
     rads = comparelog.saved_rad(start - HOUR, end)
@@ -311,15 +330,20 @@ def compare(first: date, last: date, b: Battery) -> dict[str, Any]:
         d = r["day"]
         actual[d] = actual.get(d, 0.0) + cost(r, r["import_wh"], r["export_wh"])
         none[d] = none.get(d, 0.0) + cost(r, max(r["net_wh"], 0.0), max(-r["net_wh"], 0.0))
-    worth = rest_price([p for p in prices if p["ts"] < end]) / b.one_way / 1000  # EUR per Wh in de batterij
-    left = {"werkelijk": final, "nagespeeld": final, "foute laadstand": misled.wh,
-            "zonder batterij": begin, "zelfregelend": auto.wh, "feithpaleis": ours.wh, "achteraf ideaal": ideal.wh}
-    days = {"werkelijk": actual, "nagespeeld": model, "zonder batterij": none, "zelfregelend": auto.days,
-            "feithpaleis": ours.days, "foute laadstand": misled.days, "achteraf ideaal": ideal.days}
-    total = {k: sum(v[d] for d in good) - (left[k] - begin) * worth for k, v in days.items()}
+    real_level = {r["day"]: x for r, x in zip(wide, inside) if r["ts"] >= start}
+    flat = dict.fromkeys(none, begin)
+    ways = {"werkelijk": (actual, real_level), "nagespeeld": (model, real_level), "zonder batterij": (none, flat),
+            "zelfregelend": (auto.days, auto.level), "feithpaleis": (ours.days, ours.level),
+            "foute laadstand": (misled.days, misled.level), "achteraf ideaal": (ideal.days, ideal.level)}
+    values = rest_values([p for p in prices if p["ts"] < end], b)
+    by_value = {name: {k: settle(c, lv, begin, w) for k, (c, lv) in ways.items()} for name, w in values.items()}
+    days = by_value["midden"]
+    total = {k: sum(v[d] for d in good) for k, v in days.items()}
+    left = {k: lv[max(lv)] for k, (_, lv) in ways.items()}
+    gap = {name: sum(v["werkelijk"][d] - v["feithpaleis"][d] for d in good) for name, v in by_value.items()}
     return {"good": good, "bad": bad, "real": real, "days": days, "total": total, "drift": drift,
             "cycles": [(wide[i]["ts"], *p) for i, p in zip(empties(wide, b), cycles(wide, empties(wide, b)))],
-            "size": size, "rest": worth * 1000,
+            "size": size, "rest": values, "gap": gap,
             "left": {k: v / b.capacity_wh * 100 for k, v in left.items()}, "forecasts": len(rads),
             "hours": (end - start) // HOUR, "max_charge_w": max(r["charge_wh"] for r in rows) * 60,
             "max_discharge_w": max(r["discharge_wh"] for r in rows) * 60, "meter": meter_check(start, end)}
@@ -365,11 +389,16 @@ def report(res: dict[str, Any]) -> str:
     out.append(f"\n{'':18}{'kosten':>10}{'bespaard':>10}{'lading eind':>13}")
     for k in ("zonder batterij", "zelfregelend", "werkelijk", "feithpaleis", "foute laadstand", "achteraf ideaal"):
         out.append(f"{k:18}{t[k]:>10.2f}{t['zonder batterij'] - t[k]:>10.2f}{res['left'][k]:>12.0f}%")
-    out.append(f"(verschil in lading verrekend tegen {res['rest'] * 100:.0f} cent per kWh)")
-    d = t["werkelijk"] - t["feithpaleis"]
+    v, g = res["rest"], res["gap"]
+    out.append(f"(wat er in de batterij bij kwam of uit ging is verrekend tegen {v['midden'] * 100:.0f} cent per kWh)")
+    d = g["midden"]
     out.append(f"\nFeithpaleis was € {abs(d):.2f} {'goedkoper' if d >= 0 else 'duurder'} dan de echte regeling, "
-               f"dat is € {abs(d) / n * 30:.2f} per 30 dagen.\n")
-    out.append(f"{'dag':12}{'werkelijk':>10}{'feithpaleis':>13}{'verschil':>10}")
+               f"dat is € {abs(d) / n * 30:.2f} per 30 dagen.")
+    out.append(f"Met {v['laag'] * 100:.0f} cent per kWh voor de lading is het verschil € {g['laag']:.2f}, "
+               f"met {v['hoog'] * 100:.0f} cent € {g['hoog']:.2f} (+ = Feithpaleis goedkoper).")
+    if min(g.values()) < 0 < max(g.values()):
+        out.append("LET OP: wie er wint hangt af van de waarde van de lading. Dit is dus gelijkspel.")
+    out.append(f"\nPer dag, met de lading verrekend\n{'dag':12}{'werkelijk':>10}{'feithpaleis':>13}{'verschil':>10}")
     for day in res["good"]:
         a, f = res["days"]["werkelijk"][day], res["days"]["feithpaleis"][day]
         out.append(f"{day:12}{a:>10.2f}{f:>13.2f}{a - f:>10.2f}")

@@ -80,6 +80,8 @@ def test_good_steering_is_a_tie_and_bad_steering_shows(db):
     assert len(good["good"]) == 4 and not good["bad"]
     assert t["nagespeeld"] == pytest.approx(t["werkelijk"], abs=0.05) and good["drift"] <= 3
     assert t["feithpaleis"] == pytest.approx(t["werkelijk"], abs=0.25)  # 's nachts laden is hier het beste
+    assert sum(good["days"]["feithpaleis"].values()) == pytest.approx(t["feithpaleis"])
+    assert good["rest"]["laag"] < good["rest"]["midden"] < good["rest"]["hoog"]
     assert t["achteraf ideaal"] <= t["feithpaleis"] + 0.05 and t["werkelijk"] < t["zonder batterij"] - 1
     assert good["size"] > 5 and "leeg op" in cb.report(good) and "Feithpaleis was" in cb.report(good)
 
@@ -118,3 +120,8 @@ def test_log_keeps_the_first_forecast_of_the_hour(db, monkeypatch):
     m = cb.meter_check(h, h + 7200)
     assert m["meter_import"] == pytest.approx(3.0) and m["meter_export"] == pytest.approx(0.5)
     assert list(comparelog.saved_rad(h, h + 7200)) == [h]  # zonder verwachting: niets verzonnen
+
+
+def test_charge_left_in_the_battery_counts_on_the_day_it_was_bought():
+    bought = cb.settle({"a": 1.0, "b": 0.0}, {"a": 3000.0, "b": 1000.0}, 1000.0, 0.20)
+    assert bought == pytest.approx({"a": 0.60, "b": 0.40})
