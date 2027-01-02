@@ -30,13 +30,13 @@ def price(hour):
     return 0.15 if hour < 6 else 0.45 if 17 <= hour < 21 else 0.28
 
 
-def fill(db, days, wanted, before=7, skip=()):
+def fill(db, days, wanted, before=7, skip=(), broken=False):
     """Vaste dagen van 400 W (avond 900 W) met een echte batterij die `wanted(uur, wh)` volgt."""
     start, end = cb.midnight(FIRST - timedelta(days=before)), cb.midnight(FIRST + timedelta(days=days))
     begin = cb.midnight(FIRST)
     db.save_prices([(t, cb.local(t).date().isoformat(), price(cb.local(t).hour) - 0.15, price(cb.local(t).hour))
                     for t in range(start, end + 86400, 900)])
-    wh, rows = 0.4 * TRUE.capacity_wh, []
+    wh, rows, wrong = 0.4 * TRUE.capacity_wh, [], 0.0
     mini = replace(TRUE, charge_w=TRUE.charge_w / 15, discharge_w=TRUE.discharge_w / 15)
     for t in range(start, end, 60):
         d = cb.local(t)
@@ -47,8 +47,12 @@ def fill(db, days, wanted, before=7, skip=()):
             ac = grid - net
         if t in skip:
             continue
+        soc = wh / TRUE.capacity_wh * 100
+        if broken:  # telt te veel tijdens het laden en springt pas terug als hij leeg is
+            wrong = 0.0 if soc < 10.5 else min(wrong + 0.3, 30) if ac > 0 else wrong
+            soc = min(soc + wrong, 89)
         rows.append((t, d.date().isoformat(), d.hour, max(net + ac, 0), max(-net - ac, 0), 0, max(ac, 0), max(-ac, 0), 0,
-                     net, 0, (net + ac) * 60, 0, ac * 60, net * 60, 0, round(wh / TRUE.capacity_wh * 100), 0))
+                     net, 0, (net + ac) * 60, 0, ac * 60, net * 60, 0, round(soc), 0))
     db.write_minutes(rows)
 
 
@@ -56,17 +60,20 @@ def night(hour, wh):
     return "charge" if hour < 6 else "hold" if hour < 17 else "auto"
 
 
-def test_measures_the_real_battery(db):
-    fill(db, 4, night)
+@pytest.mark.parametrize("broken", [False, True])
+def test_measures_the_real_battery(db, broken):
+    fill(db, 4, night, broken=broken)
     rows = cb.minutes(cb.midnight(FIRST), cb.midnight(FIRST + timedelta(days=4)))
     real = cb.measure(rows, replace(TRUE, efficiency=0.80))
     assert real.measured and real.battery.efficiency == pytest.approx(0.74, abs=0.03) and real.idle < 0.1
+    level, drift = cb.levels(rows, real)
+    assert level[0] / TRUE.capacity_wh == pytest.approx(0.4, abs=0.06) and drift < 5  # begon op 40%
     few = cb.measure(rows[:200], replace(TRUE, efficiency=0.80))
     assert not few.measured and few.battery.efficiency == 0.80
 
 
 def test_good_steering_is_a_tie_and_bad_steering_shows(db):
-    fill(db, 4, night)
+    fill(db, 4, night, broken=True)
     last = FIRST + timedelta(days=3)
     good = cb.compare(FIRST, last, replace(TRUE, efficiency=0.80))
     t = good["total"]
@@ -74,7 +81,7 @@ def test_good_steering_is_a_tie_and_bad_steering_shows(db):
     assert t["nagespeeld"] == pytest.approx(t["werkelijk"], abs=0.05) and good["drift"] <= 3
     assert t["feithpaleis"] == pytest.approx(t["werkelijk"], abs=0.25)  # 's nachts laden is hier het beste
     assert t["achteraf ideaal"] <= t["feithpaleis"] + 0.05 and t["werkelijk"] < t["zonder batterij"] - 1
-    assert "Feithpaleis was" in cb.report(good)
+    assert good["size"] > 5 and "leeg op" in cb.report(good) and "Feithpaleis was" in cb.report(good)
 
     db.x("DELETE FROM minute")
     fill(db, 4, lambda hour, wh: "charge" if 17 <= hour < 21 else "auto")  # laden als stroom het duurst is
