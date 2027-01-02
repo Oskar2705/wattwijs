@@ -31,6 +31,8 @@ QUARTER = batteryplan.QUARTER
 SAVE_EVERY_S = 60
 # Soort tijdvak in de app van de fabrikant, afgeleid uit zijn app en wat de batterij daarna deed.
 MAKER_KINDS = {"1": "laden", "0": "leveren", "3": "zon"}
+MAKER_WRITES_S = 1800  # zijn app schrijft het plan van de dag kort na middernacht; wij lezen elk kwartier
+ODD_SOC = 20  # zoveel procentpunt mag het laadpercentage afwijken van wat erin en eruit ging
 IDLE_W = 40  # minder dan dit is stilstaan
 SHORT_S = 2 * QUARTER  # zo'n korte onderbreking hoort bij wat ervoor kwam
 
@@ -198,7 +200,8 @@ def _window(regs: dict[str, str], hhmm: str) -> tuple[str, int | None] | None:
 
 def maker_windows(day: str, now: float) -> list[dict[str, Any]]:
     """Het plan van de app van de fabrikant op deze dag, met wat de batterij in elk tijdvak echt deed.
-    Alleen voor kwartieren waarvan we het plan kenden en waarin zijn AI-stand aan stond."""
+    Alleen voor kwartieren waarvan we het plan kenden en waarin zijn AI-stand aan stond.
+    Het eerste half uur hoort bij het plan dat kort na middernacht komt, niet bij dat van gisteren."""
     a, b = _bounds(day)
     db = get_db()
 
@@ -210,8 +213,11 @@ def maker_windows(day: str, now: float) -> list[dict[str, Any]]:
     plans = [(ts, json.loads(v)) for ts, v in history("battery_slots", "regs")]
     modes = history("battery_modes", "mode")
     out: list[dict[str, Any]] = []
+    if a <= now < a + MAKER_WRITES_S and not any(ts >= a for ts, _ in plans):
+        return []  # het plan van vandaag is er nog niet
     for q in range(a, b, QUARTER):
-        at = lambda rows: next((v for ts, v in reversed(rows) if ts < q + QUARTER), None)  # noqa: B023, E731
+        known = max(q + QUARTER, a + MAKER_WRITES_S)
+        at = lambda rows: next((v for ts, v in reversed(rows) if ts < known), None)  # noqa: B023, E731
         regs = at(plans)
         if not regs or at(modes) != "ai":
             continue
@@ -231,13 +237,25 @@ def maker_windows(day: str, now: float) -> list[dict[str, Any]]:
     return out
 
 
+def odd_soc(day: str) -> bool:
+    """Past het laadpercentage van deze dag niet bij wat er in en uit de batterij ging? De batterij schat het zelf:
+    het kan verspringen of uren stilstaan terwijl hij laadt."""
+    b = batterycontrol.battery()
+    flow, drift = 0.0, []
+    for r in get_db().q("SELECT soc, charge_wh, discharge_wh FROM minute WHERE day = ? ORDER BY ts", (day,)):
+        flow += (r["charge_wh"] or 0) * b.one_way - (r["discharge_wh"] or 0) / b.one_way
+        if r["soc"] is not None:
+            drift.append(r["soc"] - flow / b.capacity_wh * 100)
+    return bool(drift) and max(drift) - min(drift) > ODD_SOC
+
+
 def day_view(day: str, now: float | None = None) -> dict[str, Any]:
     """Eén dag: gemeten, het plan van de fabrikant en ons eigen plan van die ochtend."""
     a, b = _bounds(day)
     own = get_db().q("SELECT made, quarters FROM battery_plan_day WHERE day = ?", (day,))
     return {"day": day, "start": a, "end": b, "past": measured(day), "maker": maker_windows(day, now or time.time()),
             "plan": json.loads(own[0]["quarters"]) if own else [], "plan_made": own[0]["made"] if own else None,
-            "mode": config.battery_control}
+            "mode": config.battery_control, "odd_soc": odd_soc(day)}
 
 
 async def run() -> None:

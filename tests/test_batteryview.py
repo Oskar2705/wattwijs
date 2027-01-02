@@ -191,6 +191,21 @@ def test_maker_plan_only_when_known_and_steering(rig):
     assert batteryview._window({"3003": "rommel"}, "12:00") is None
 
 
+def test_maker_plan_of_today_comes_just_after_midnight(rig):
+    put(rig.db, "battery_modes", T0 - 86400, "ai")
+    put(rig.db, "battery_slots", T0 - 86400, {"3003": "1,00:00,23:59,0,0,3,0,0,0,99,10"})
+    assert batteryview.day_view("2027-01-12", T0 + 300)["maker"] == []  # nog het plan van gisteren
+    put(rig.db, "battery_slots", T0 + 16 * 60, SLOTS)
+    w = batteryview.day_view("2027-01-12", NOW)["maker"][0]
+    assert (w["start"], w["kind"], w["target"]) == (T0, "laden", 65)
+
+
+def test_odd_percentage_is_noticed(rig):
+    assert not batteryview.day_view("2027-01-12", NOW)["odd_soc"]
+    rig.db.x("UPDATE minute SET soc = 10 WHERE ts >= ?", (T0,))  # laadt uren, percentage staat stil
+    assert batteryview.day_view("2027-01-12", NOW)["odd_soc"]
+
+
 def test_first_plan_of_the_day_is_kept(rig, monkeypatch):
     c = batterycontrol.controller
     rig.updated = T0 + 30

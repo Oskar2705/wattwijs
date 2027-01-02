@@ -975,6 +975,7 @@ function drawHistBatt() {
   if (!d.maker.length) notes.push("Voor deze dag is het plan van de batterij-app niet bewaard.");
   if (d.plan.length && trial) notes.push("Ons plan is een proef: de batterij volgde het niet.");
   if (d.plan.length && d.plan_made - d.start > 3600) notes.push(`Ons plan is die dag pas om ${clock(d.plan_made)} bewaard.`);
+  if (d.odd_soc) notes.push("Het percentage klopte deze dag niet goed: het past niet bij de stroom die erin en eruit ging. De batterij schat het zelf.");
   $("#histBattNote").hidden = !notes.length;
   $("#histBattNote").textContent = notes.join(" ");
   const did = (x) => {
